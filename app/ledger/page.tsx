@@ -5,14 +5,15 @@ import Footer from "@/components/Footer";
 import Nav from "@/components/Nav";
 
 interface LedgerAction {
-  action_id: string;
+  id: string;
   capability: string;
   status: string;
-  verdict?: { result: string; reason?: string };
+  verdict?: string;
   requires_approval: boolean;
   payload?: Record<string, unknown>;
   created_at: string;
   source_app_id?: string;
+  source_rule_id?: string;
 }
 
 function capabilityLabel(cap: string) {
@@ -115,13 +116,13 @@ export default function LedgerPage() {
                   </p>
                 </div>
                 <span className="rounded-md border border-soft bg-elev px-2 py-1 font-mono text-[10px] text-smoke-faint">
-                  {actions.filter((a) => a.status === "approved" || a.verdict?.result?.includes("auto_approved")).length} auto-approved
+                  {actions.filter((a) => a.verdict?.includes("auto_approved")).length} auto-approved
                 </span>
               </div>
 
               <div className="divide-y divide-soft/60">
                 {actions.map((action) => {
-                  const verdictStr = action.verdict?.result ?? action.status ?? "unknown";
+                  const verdictStr = action.verdict ?? action.status ?? "unknown";
                   const dealTag = (action.payload?.tags as string[] | undefined)?.find((t) =>
                     t.startsWith("deal:")
                   );
@@ -132,7 +133,7 @@ export default function LedgerPage() {
 
                   return (
                     <div
-                      key={action.action_id}
+                      key={action.id}
                       className="grid grid-cols-1 gap-3 px-6 py-5 transition hover:bg-elev/40 lg:grid-cols-[1fr_auto]"
                     >
                       <div className="space-y-1.5">
@@ -153,7 +154,7 @@ export default function LedgerPage() {
                           </p>
                         )}
                         <p className="font-mono text-[10px] text-smoke-faint/50">
-                          {action.action_id}
+                          {action.id}
                         </p>
                       </div>
 
