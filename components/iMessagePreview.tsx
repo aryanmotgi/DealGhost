@@ -43,7 +43,7 @@ export default function IMessagePreview({
           </div>
           <div className="text-[11px]">
             <div className="font-medium text-smoke">DealGhost Alert</div>
-            <div className="text-smoke-faint">via Photon Spectrum</div>
+            <div className="text-smoke-faint">Revenue Intelligence</div>
           </div>
         </div>
 

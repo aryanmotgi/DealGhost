@@ -87,6 +87,55 @@ export default function Dashboard({
   });
 
   const [alertSent, setAlertSent] = useState(false);
+  const [query, setQuery] = useState("");
+  const [queryResult, setQueryResult] = useState<string | null>(null);
+  const [querying, setQuerying] = useState(false);
+  const [alertActionId, setAlertActionId] = useState<string | null>(null);
+  const [alertVerdict, setAlertVerdict] = useState<string | null>(null);
+
+  async function handleQuery(e: React.FormEvent) {
+    e.preventDefault();
+    if (!query.trim()) return;
+    setQuerying(true);
+    setQueryResult(null);
+    try {
+      const res = await fetch("/api/match", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query }),
+      });
+      const data = await res.json();
+      setQueryResult(
+        data.recommendation
+          ? `Risk ${data.riskScore}/100 — ${data.recommendation}`
+          : JSON.stringify(data, null, 2)
+      );
+    } catch {
+      setQueryResult("Query failed. Make sure transcripts are ingested first.");
+    }
+    setQuerying(false);
+  }
+
+  async function handleSendAlert() {
+    if (!voltaire) return;
+    try {
+      const res = await fetch("/api/alert", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dealName: voltaire.companyName,
+          repName: "Marcus Chen",
+          reason: `Risk score ${voltaire.score}/100 — Price Shock + Champion Fade pattern matched. Champion silent. ${formatARR(voltaire.arrAtRisk ?? 0)} ARR at risk.`,
+        }),
+      });
+      const data = await res.json();
+      setAlertActionId(data.action_id ?? null);
+      setAlertVerdict(data.verdict?.result ?? "proposed");
+    } catch {
+      setAlertVerdict("error");
+    }
+    setAlertSent(true);
+  }
 
   return (
     <div className="relative min-h-screen overflow-hidden">
@@ -110,9 +159,41 @@ export default function Dashboard({
             <VoltaireSpotlight
               deal={voltaire}
               score={voltaire.score}
-              onSendAlert={() => setAlertSent(true)}
+              onSendAlert={handleSendAlert}
             />
           )}
+
+          <section className="rounded-2xl border border-soft bg-card/80 p-6 shadow-[0_30px_60px_-30px_rgba(0,0,0,0.9)] backdrop-blur-sm">
+            <div className="mb-1 text-[10px] font-medium uppercase tracking-[0.22em] text-smoke-faint">
+              Ask the Memory
+            </div>
+            <form onSubmit={handleQuery} className="flex gap-2">
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Why do deals with pricing objections churn? Which companies match this pattern?"
+                className="flex-1 rounded-xl border border-soft bg-elev px-4 py-2.5 text-[13px] text-smoke placeholder-smoke-faint/50 outline-none transition focus:border-[var(--neon-dim)] focus:shadow-[0_0_0_3px_rgba(52,255,138,0.1)]"
+              />
+              <button
+                type="submit"
+                disabled={querying}
+                className="rounded-xl border border-[var(--neon-dim)] bg-neon px-5 py-2.5 text-[12px] font-semibold text-black transition hover:brightness-110 disabled:opacity-50"
+              >
+                {querying ? "…" : "Ask"}
+              </button>
+            </form>
+            {queryResult && (
+              <div className="mt-3 rounded-xl border border-[var(--neon-dim)]/30 bg-[rgba(52,255,138,0.04)] p-4 text-[13px] leading-relaxed text-smoke-dim">
+                {queryResult}
+              </div>
+            )}
+            {alertVerdict && (
+              <div className="mt-3 text-[11px] text-smoke-faint">
+                Last alert verdict: <span className="text-neon">{alertVerdict}</span>
+                {alertActionId && <> · action <code>{alertActionId}</code></>}
+              </div>
+            )}
+          </section>
 
           <section className="grid grid-cols-1 gap-5 sm:grid-cols-3">
             <MetricCard
