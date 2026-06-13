@@ -1,11 +1,27 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Nav from "@/components/Nav";
 import { allDeals, memoryDepth, patterns } from "@/lib/mockData";
 import type { Deal, Signal, SignalType } from "@/types";
 import type { GraphLink, GraphNode } from "@/components/MemoryGraph";
+
+interface QueryAnswer {
+  query: string;
+  patternName: string;
+  summary: string;
+  evidence: { dealId: string; companyName: string; status: Deal["status"]; reason: string }[];
+  highlightNodeIds: string[];
+}
+
+const EXAMPLE_QUERIES = [
+  "Why do we lose deals?",
+  "What do our wins have in common?",
+  "Which deals are most at risk?",
+  "What happened with Relay?",
+  "Show me champion disengagement patterns",
+];
 
 const MemoryGraph = dynamic(() => import("@/components/MemoryGraph"), {
   ssr: false,
@@ -59,6 +75,45 @@ function signalNodeId(type: SignalType) {
 
 export default function GraphPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [queryText, setQueryText] = useState("");
+  const [answer, setAnswer] = useState<QueryAnswer | null>(null);
+  const [querying, setQuerying] = useState(false);
+  const [queryError, setQueryError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const runQuery = async (q: string) => {
+    const trimmed = q.trim();
+    if (!trimmed) return;
+    setQuerying(true);
+    setQueryError(null);
+    try {
+      const res = await fetch("/api/memory/query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: trimmed }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as QueryAnswer;
+      setAnswer(json);
+      setSelectedId(null);
+    } catch (err) {
+      setQueryError((err as Error).message);
+    } finally {
+      setQuerying(false);
+    }
+  };
+
+  const clearQuery = () => {
+    setAnswer(null);
+    setQueryText("");
+    setQueryError(null);
+    inputRef.current?.focus();
+  };
+
+  const highlightIds = useMemo(
+    () => (answer ? new Set(answer.highlightNodeIds) : null),
+    [answer]
+  );
 
   const { nodes, links } = useMemo(() => {
     const nodes: GraphNode[] = [];
@@ -146,17 +201,38 @@ export default function GraphPage() {
 
           <MemoryDepthPanel />
 
+          <SearchBar
+            inputRef={inputRef}
+            value={queryText}
+            onChange={setQueryText}
+            onSubmit={() => runQuery(queryText)}
+            onExample={(q) => {
+              setQueryText(q);
+              runQuery(q);
+            }}
+            onClear={clearQuery}
+            querying={querying}
+            hasAnswer={Boolean(answer)}
+          />
+
           <div className="flex-1">
             <MemoryGraph
               nodes={nodes}
               links={links}
               selectedId={selectedId}
+              highlightIds={highlightIds ?? undefined}
               onSelect={setSelectedId}
             />
           </div>
 
           <aside className="w-[360px] shrink-0 overflow-y-auto border-l border-soft bg-card/80 backdrop-blur-sm">
-            {selectedNode ? (
+            {answer ? (
+              <AnswerPanel
+                answer={answer}
+                error={queryError}
+                onClose={clearQuery}
+              />
+            ) : selectedNode ? (
               <DetailPanel
                 node={selectedNode}
                 onClose={() => setSelectedId(null)}
@@ -496,6 +572,160 @@ function InfoCell({ label, value }: { label: string; value: string }) {
         {label}
       </div>
       <div className="mt-1 text-[13px] font-medium text-smoke">{value}</div>
+    </div>
+  );
+}
+
+function SearchBar({
+  inputRef,
+  value,
+  onChange,
+  onSubmit,
+  onExample,
+  onClear,
+  querying,
+  hasAnswer,
+}: {
+  inputRef: React.MutableRefObject<HTMLInputElement | null>;
+  value: string;
+  onChange: (v: string) => void;
+  onSubmit: () => void;
+  onExample: (q: string) => void;
+  onClear: () => void;
+  querying: boolean;
+  hasAnswer: boolean;
+}) {
+  return (
+    <div className="pointer-events-none absolute left-1/2 top-6 z-20 w-[min(720px,calc(100%-340px-3rem))] -translate-x-1/2">
+      <form
+        className="pointer-events-auto"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSubmit();
+        }}
+      >
+        <div className="flex items-center gap-2 rounded-2xl border border-soft bg-card/90 px-3 py-2 shadow-[0_30px_60px_-30px_rgba(0,0,0,0.9)] backdrop-blur-md">
+          <span className="text-neon" aria-hidden>
+            ⌕
+          </span>
+          <input
+            ref={inputRef}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder="Ask the memory graph anything — e.g. 'why do we lose deals'"
+            className="flex-1 bg-transparent text-[14px] text-smoke placeholder-smoke-faint/60 outline-none"
+          />
+          {hasAnswer && (
+            <button
+              type="button"
+              onClick={onClear}
+              className="rounded-md border border-soft px-2 py-1 text-[10px] uppercase tracking-[0.18em] text-smoke-faint transition hover:text-smoke"
+            >
+              Clear
+            </button>
+          )}
+          <button
+            type="submit"
+            disabled={querying || !value.trim()}
+            className="rounded-lg border border-[var(--neon-dim)]/50 bg-neon/90 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-black transition disabled:opacity-40"
+          >
+            {querying ? "Thinking…" : "Ask"}
+          </button>
+        </div>
+      </form>
+      {!hasAnswer && (
+        <div className="pointer-events-auto mt-2 flex flex-wrap justify-center gap-1.5">
+          {EXAMPLE_QUERIES.map((q) => (
+            <button
+              key={q}
+              type="button"
+              onClick={() => onExample(q)}
+              className="rounded-full border border-soft bg-card/70 px-3 py-1 text-[11px] text-smoke-dim backdrop-blur transition hover:border-[var(--neon-dim)]/50 hover:text-smoke"
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AnswerPanel({
+  answer,
+  error,
+  onClose,
+}: {
+  answer: QueryAnswer;
+  error: string | null;
+  onClose: () => void;
+}) {
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex items-start justify-between gap-3 border-b border-soft p-5">
+        <div>
+          <div className="text-[10px] font-medium uppercase tracking-[0.22em] text-neon">
+            Memory Answer
+          </div>
+          <h2 className="mt-1 text-[15px] font-semibold tracking-tight text-smoke">
+            {answer.query}
+          </h2>
+        </div>
+        <button
+          onClick={onClose}
+          className="rounded-md border border-soft px-2 py-1 text-[10px] uppercase tracking-[0.18em] text-smoke-faint transition hover:text-smoke"
+        >
+          Close
+        </button>
+      </div>
+      <div className="flex-1 overflow-y-auto p-5">
+        {error && (
+          <div className="mb-4 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-[12px] text-red-300">
+            Query error: {error}
+          </div>
+        )}
+
+        <div className="mb-4 rounded-xl border border-[var(--neon-dim)]/30 bg-[rgba(52,255,138,0.05)] p-4">
+          <div className="text-[10px] uppercase tracking-[0.22em] text-neon">
+            Pattern
+          </div>
+          <div className="mt-1 text-[15px] font-semibold text-smoke">
+            {answer.patternName}
+          </div>
+        </div>
+
+        <p className="text-[14px] leading-relaxed text-smoke">
+          {answer.summary}
+        </p>
+
+        <div className="mt-5">
+          <div className="mb-2 text-[10px] uppercase tracking-[0.2em] text-smoke-faint">
+            Evidence ({answer.evidence.length})
+          </div>
+          <ul className="space-y-2">
+            {answer.evidence.map((e) => (
+              <li
+                key={e.dealId}
+                className="rounded-xl border border-soft bg-elev p-3 text-[12px]"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-smoke">{e.companyName}</span>
+                  <span
+                    className="rounded-md px-1.5 py-0.5 text-[9px] uppercase tracking-[0.16em]"
+                    style={{
+                      background: `${DEAL_COLOR[e.status]}22`,
+                      color: DEAL_COLOR[e.status],
+                    }}
+                  >
+                    {e.status}
+                  </span>
+                </div>
+                <p className="mt-1 text-smoke-dim">{e.reason}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
     </div>
   );
 }

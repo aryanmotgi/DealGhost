@@ -28,6 +28,7 @@ interface Props {
   nodes: GraphNode[];
   links: GraphLink[];
   selectedId: string | null;
+  highlightIds?: Set<string>;
   onSelect: (id: string | null) => void;
 }
 
@@ -35,12 +36,14 @@ export default function MemoryGraph({
   nodes,
   links,
   selectedId,
+  highlightIds,
   onSelect,
 }: Props) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const fgRef = useRef<any>(undefined);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
+  const hasHighlight = Boolean(highlightIds && highlightIds.size > 0);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -59,43 +62,72 @@ export default function MemoryGraph({
     fgRef.current.d3Force("link")?.distance(70);
   }, []);
 
+  useEffect(() => {
+    if (!fgRef.current || !hasHighlight) return;
+    // Re-center when a highlight set changes so the focus lands in view.
+    const t = setTimeout(() => fgRef.current?.zoomToFit?.(800, 80), 100);
+    return () => clearTimeout(t);
+  }, [hasHighlight, highlightIds]);
+
   const drawNode = useCallback(
     (node: NodeObject, ctx: CanvasRenderingContext2D, scale: number) => {
       const r = node.size;
       const isSelected = node.id === selectedId;
-      const isNeighbor =
-        selectedId !== null &&
-        links.some(
-          (l) =>
-            (l.source === selectedId && l.target === node.id) ||
-            (l.target === selectedId && l.source === node.id) ||
-            ((l as unknown as { source: { id: string } }).source?.id ===
-              selectedId &&
-              (l as unknown as { target: { id: string } }).target?.id ===
-                node.id) ||
-            ((l as unknown as { target: { id: string } }).target?.id ===
-              selectedId &&
-              (l as unknown as { source: { id: string } }).source?.id ===
-                node.id)
-        );
+      const isHighlighted = hasHighlight && highlightIds!.has(node.id);
 
-      const dim = selectedId !== null && !isSelected && !isNeighbor;
+      let isNeighbor = false;
+      if (!hasHighlight && selectedId !== null && !isSelected) {
+        for (const l of links) {
+          const sId =
+            typeof l.source === "string"
+              ? l.source
+              : (l as unknown as { source: { id: string } }).source?.id;
+          const tId =
+            typeof l.target === "string"
+              ? l.target
+              : (l as unknown as { target: { id: string } }).target?.id;
+          if (
+            (sId === selectedId && tId === node.id) ||
+            (tId === selectedId && sId === node.id)
+          ) {
+            isNeighbor = true;
+            break;
+          }
+        }
+      }
+
+      const dim = hasHighlight
+        ? !isHighlighted
+        : selectedId !== null && !isSelected && !isNeighbor;
 
       ctx.beginPath();
       ctx.arc(node.x ?? 0, node.y ?? 0, r, 0, 2 * Math.PI);
 
-      if (isSelected) {
+      if (isHighlighted) {
+        ctx.shadowColor = "#ffffff";
+        ctx.shadowBlur = 22;
+      } else if (isSelected) {
         ctx.shadowColor = node.color;
         ctx.shadowBlur = 18;
       } else {
         ctx.shadowBlur = 0;
       }
 
-      ctx.fillStyle = dim ? withAlpha(node.color, 0.18) : node.color;
+      ctx.fillStyle = isHighlighted
+        ? "#ffffff"
+        : dim
+          ? withAlpha(node.color, 0.1)
+          : node.color;
       ctx.fill();
       ctx.shadowBlur = 0;
 
-      if (isSelected) {
+      if (isHighlighted) {
+        ctx.beginPath();
+        ctx.arc(node.x ?? 0, node.y ?? 0, r + 4, 0, 2 * Math.PI);
+        ctx.strokeStyle = "#34ff8a";
+        ctx.lineWidth = 2 / scale;
+        ctx.stroke();
+      } else if (isSelected) {
         ctx.beginPath();
         ctx.arc(node.x ?? 0, node.y ?? 0, r + 3, 0, 2 * Math.PI);
         ctx.strokeStyle = "#ffffff";
@@ -104,15 +136,29 @@ export default function MemoryGraph({
       }
 
       const fontSize = Math.max(10 / scale, 3.2);
-      ctx.font = `${fontSize}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.font = `${isHighlighted ? "bold " : ""}${fontSize}px ui-sans-serif, system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
       ctx.fillStyle = dim
-        ? "rgba(231,229,224,0.25)"
-        : "rgba(231,229,224,0.92)";
+        ? "rgba(231,229,224,0.18)"
+        : isHighlighted
+          ? "rgba(255,255,255,1)"
+          : "rgba(231,229,224,0.92)";
       ctx.fillText(node.label, node.x ?? 0, (node.y ?? 0) + r + 3);
     },
-    [selectedId, links]
+    [selectedId, hasHighlight, highlightIds, links]
+  );
+
+  const linkColor = useCallback(
+    (link: unknown) => {
+      if (!hasHighlight) return "rgba(52,255,138,0.18)";
+      const l = link as { source: NodeObject | string; target: NodeObject | string };
+      const sId = typeof l.source === "string" ? l.source : l.source?.id;
+      const tId = typeof l.target === "string" ? l.target : l.target?.id;
+      const bothLit = highlightIds!.has(sId!) && highlightIds!.has(tId!);
+      return bothLit ? "rgba(255,255,255,0.55)" : "rgba(52,255,138,0.05)";
+    },
+    [hasHighlight, highlightIds]
   );
 
   return (
@@ -132,9 +178,14 @@ export default function MemoryGraph({
           ctx.arc(n.x ?? 0, n.y ?? 0, n.size + 4, 0, 2 * Math.PI);
           ctx.fill();
         }}
-        linkColor={() => "rgba(52,255,138,0.18)"}
-        linkWidth={1}
-        linkDirectionalParticles={0}
+        linkColor={linkColor}
+        linkWidth={(link: unknown) => {
+          if (!hasHighlight) return 1;
+          const l = link as { source: NodeObject | string; target: NodeObject | string };
+          const sId = typeof l.source === "string" ? l.source : l.source?.id;
+          const tId = typeof l.target === "string" ? l.target : l.target?.id;
+          return highlightIds!.has(sId!) && highlightIds!.has(tId!) ? 1.8 : 0.5;
+        }}
         cooldownTicks={120}
         onNodeClick={(node) => {
           const n = node as NodeObject;

@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Footer from "@/components/Footer";
 import Nav from "@/components/Nav";
 import type { DealStatus } from "@/types";
@@ -24,15 +25,34 @@ const LOG_LINES = [
 
 const LINE_DELAY_MS = 600;
 
-export default function Home() {
+export default function HomeWrapper() {
+  return (
+    <Suspense fallback={null}>
+      <Home />
+    </Suspense>
+  );
+}
+
+function Home() {
+  const searchParams = useSearchParams();
+  const live = searchParams?.get("live") === "1";
   const [transcript, setTranscript] = useState("");
   const [dealName, setDealName] = useState("");
   const [companyName, setCompanyName] = useState("");
   const [status, setStatus] = useState<DealStatus>("open");
   const [submitted, setSubmitted] = useState(false);
   const [shownLines, setShownLines] = useState<string[]>([]);
+  const [liveResult, setLiveResult] = useState<{
+    risk: number;
+    arrAtRisk?: number;
+    company: string;
+    nebius: string;
+    butterbase: string;
+    kuzu: string;
+  } | null>(null);
   const logEndRef = useRef<HTMLDivElement | null>(null);
 
+  // mock animated log — runs in both modes; real log lines append in live mode
   useEffect(() => {
     if (!submitted) return;
     if (shownLines.length >= LOG_LINES.length) return;
@@ -46,16 +66,69 @@ export default function Home() {
     logEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [shownLines]);
 
+  const appendLog = (line: string) =>
+    setShownLines((prev) => [...prev, line]);
+
+  const runLivePipeline = async () => {
+    try {
+      const res = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          transcript,
+          dealName,
+          companyName,
+          status,
+          stream: true,
+        }),
+      });
+      if (!res.body) throw new Error("no body");
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const msg = JSON.parse(line);
+            if (msg.kind === "progress") {
+              appendLog(`▸ ${msg.event.step}${msg.event.detail ? " · " + msg.event.detail : ""}`);
+            } else if (msg.kind === "result") {
+              const r = msg.result;
+              setLiveResult({
+                risk: r.riskAssessment.riskScore,
+                arrAtRisk: r.deal.arrAtRisk,
+                company: r.deal.companyName,
+                nebius: r.source.nebius,
+                butterbase: r.source.butterbase,
+                kuzu: r.source.kuzu,
+              });
+              appendLog(`✓ pipeline complete · risk ${r.riskAssessment.riskScore}/100`);
+            } else if (msg.kind === "error") {
+              appendLog(`⚠ pipeline error · ${msg.message} · falling back to mock`);
+            }
+          } catch {
+            // ignore parse errors mid-buffer
+          }
+        }
+      }
+    } catch (err) {
+      appendLog(`⚠ live pipeline unavailable · ${(err as Error).message}`);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    console.log("Transcript submission:", {
-      dealName,
-      companyName,
-      status,
-      transcript,
-    });
+    console.log("Transcript submission:", { dealName, companyName, status, transcript });
     setShownLines([]);
+    setLiveResult(null);
     setSubmitted(true);
+    if (live) runLivePipeline();
   };
 
   return (
@@ -243,6 +316,21 @@ export default function Home() {
                     <span>✓</span>
                     <span className="tracking-wide">pipeline complete</span>
                   </div>
+                  {liveResult && (
+                    <div className="mt-3 rounded-lg border border-[var(--neon-dim)]/30 bg-[rgba(52,255,138,0.05)] p-3 text-[12px] text-smoke">
+                      <div className="text-neon">
+                        risk {liveResult.risk}/100 · {liveResult.company}
+                      </div>
+                      <div className="mt-1 text-smoke-faint">
+                        nebius:{liveResult.nebius} · butterbase:{liveResult.butterbase} · kuzu:{liveResult.kuzu}
+                      </div>
+                      {liveResult.arrAtRisk && (
+                        <div className="text-red-300/90">
+                          ${(liveResult.arrAtRisk / 1_000_000).toFixed(1)}M ARR at risk
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <div className="mt-2 text-[11px] text-smoke-faint">
                     awaiting next transcript
                     <span className="caret" />
@@ -254,6 +342,12 @@ export default function Home() {
             </div>
           </section>
         </main>
+
+        {live && (
+          <div className="fixed bottom-4 right-4 z-30 rounded-full border border-[var(--neon-dim)]/50 bg-[rgba(52,255,138,0.1)] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-neon backdrop-blur">
+            ● Live Pipeline · ?live=1
+          </div>
+        )}
 
         <Footer />
       </div>
