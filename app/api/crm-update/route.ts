@@ -8,25 +8,8 @@ import { saveDealMemory, saveAgentActions } from "@/lib/everos";
 const APP_BASE = "https://api.butterbase.ai/v1/app_cw5obj9od1rd";
 const BB_KEY = process.env.BUTTERBASE_API_KEY!;
 
-async function bbInsert(table: string, row: object) {
-  const res = await fetch(`${APP_BASE}/rest/${table}`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${BB_KEY}`,
-      "Content-Type": "application/json",
-      Prefer: "resolution=merge-duplicates",
-    },
-    body: JSON.stringify(row),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(`BB insert ${table}: ${JSON.stringify(err)}`);
-  }
-  return res.json();
-}
-
 async function bbUpsert(table: string, row: object) {
-  const res = await fetch(`${APP_BASE}/rest/${table}`, {
+  const res = await fetch(`${APP_BASE}/${table}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${BB_KEY}`,
@@ -35,6 +18,10 @@ async function bbUpsert(table: string, row: object) {
     },
     body: JSON.stringify(row),
   });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(`BB upsert ${table}: ${JSON.stringify(err)}`);
+  }
   return res.json();
 }
 
