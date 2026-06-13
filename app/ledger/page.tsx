@@ -148,11 +148,11 @@ export default function LedgerPage() {
                           )}
                         </div>
                         <p className="text-[14px] font-medium text-smoke">{title}</p>
-                        {action.payload?.rationale && (
+                        {action.payload?.rationale ? (
                           <p className="text-[12px] text-smoke-faint">
-                            {action.payload.rationale as string}
+                            {String(action.payload.rationale)}
                           </p>
-                        )}
+                        ) : null}
                         <p className="font-mono text-[10px] text-smoke-faint/50">
                           {action.id}
                         </p>

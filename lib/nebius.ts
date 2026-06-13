@@ -10,7 +10,8 @@
  */
 
 const NEBIUS_BASE_URL = "https://api.studio.nebius.com/v1";
-const DEFAULT_MODEL = "meta-llama/Meta-Llama-3.1-70B-Instruct";
+const DEFAULT_MODEL =
+  process.env.AI_MODEL ?? "meta-llama/Llama-3.3-70B-Instruct";
 
 export interface PainPointsOut {
   painPoints: string[];
@@ -114,6 +115,34 @@ async function nebiusChatJSON<T>(opts: {
   // Some models still wrap; strip code fences defensively.
   const cleaned = content.trim().replace(/^```json|^```|```$/gm, "").trim();
   return JSON.parse(cleaned) as T;
+}
+
+/**
+ * Generic non-JSON chat completion. Used by /api/match for free-form analysis.
+ * Returns raw assistant content (caller may JSON.parse).
+ */
+export async function complete(system: string, user: string): Promise<string> {
+  const key = process.env.NEBIUS_API_KEY;
+  if (!key) throw new Error("NEBIUS_API_KEY missing");
+  const res = await fetch(`${NEBIUS_BASE_URL}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${key}`,
+    },
+    body: JSON.stringify({
+      model: DEFAULT_MODEL,
+      temperature: 0.2,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+    }),
+  });
+  if (!res.ok) throw new Error(`Nebius ${res.status}: ${await res.text()}`);
+  const json = await res.json();
+  const content: string = json.choices?.[0]?.message?.content ?? "";
+  return content.trim().replace(/^```json|^```|```$/gm, "").trim();
 }
 
 // ─── Skill 1 — Pain Points ────────────────────────────────────────────────

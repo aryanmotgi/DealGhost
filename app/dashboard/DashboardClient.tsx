@@ -58,12 +58,23 @@ function formatARR(n: number): string {
   return `$${n}`;
 }
 
+interface VoltaireTimelineRow {
+  id: string;
+  risk_score: number;
+  created_at: string;
+  recommendation: string;
+}
+
 export default function Dashboard({
   deals,
   patterns,
+  voltaireTimeline = [],
+  voltaireLiveScore,
 }: {
   deals: Deal[];
   patterns: Pattern[];
+  voltaireTimeline?: VoltaireTimelineRow[];
+  voltaireLiveScore?: number;
 }) {
   const dealsWithScore = deals.map((d) => ({ ...d, score: riskScore(d) }));
 
@@ -158,8 +169,16 @@ export default function Dashboard({
           {voltaire && (
             <VoltaireSpotlight
               deal={voltaire}
-              score={voltaire.score}
+              score={voltaireLiveScore ?? voltaire.score}
               onSendAlert={handleSendAlert}
+            />
+          )}
+
+          {voltaire && voltaireTimeline.length > 0 && (
+            <RiskEscalationTimeline
+              rows={voltaireTimeline}
+              liveScore={voltaireLiveScore ?? voltaire.score}
+              companyName={voltaire.companyName}
             />
           )}
 
@@ -461,19 +480,60 @@ function VoltaireSpotlight({
     : 9;
   const { d, h, m, s } = useCountdown(days);
 
+  // Read sessionStorage timestamp from upload page so the badge shows the real
+  // moment Twilio fired, not when this component happened to mount.
+  const [callPlacedAt, setCallPlacedAt] = useState<Date | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const key = `dealghost:lastCallAt:${deal.companyName.toLowerCase()}`;
+      const raw = window.sessionStorage.getItem(key);
+      if (raw) {
+        const ts = Number(raw);
+        if (Number.isFinite(ts)) setCallPlacedAt(new Date(ts));
+      }
+    } catch {
+      // ignore
+    }
+  }, [deal.companyName]);
+
   return (
-    <section className="relative overflow-hidden rounded-2xl border border-red-500/30 bg-gradient-to-br from-[rgba(239,68,68,0.08)] via-[rgba(20,12,12,0.6)] to-[rgba(0,0,0,0.6)] p-7 shadow-[0_0_0_1px_rgba(239,68,68,0.18),0_40px_80px_-30px_rgba(239,68,68,0.25)] backdrop-blur-sm">
+    <section
+      className={`relative overflow-hidden rounded-2xl border bg-gradient-to-br from-[rgba(239,68,68,0.08)] via-[rgba(20,12,12,0.6)] to-[rgba(0,0,0,0.6)] p-7 shadow-[0_0_0_1px_rgba(239,68,68,0.18),0_40px_80px_-30px_rgba(239,68,68,0.25)] backdrop-blur-sm ${
+        score >= 100
+          ? "border-red-500/80 animate-[pulse_1.5s_ease-in-out_infinite] shadow-[0_0_0_2px_rgba(239,68,68,0.45),0_0_40px_-5px_rgba(239,68,68,0.45)]"
+          : "border-red-500/30"
+      }`}
+    >
       <div className="absolute -right-12 -top-12 h-48 w-48 rounded-full bg-red-500/10 blur-3xl" />
       <div className="absolute -left-20 -bottom-20 h-56 w-56 rounded-full bg-red-500/5 blur-3xl" />
 
       <div className="relative grid grid-cols-1 gap-8 lg:grid-cols-[1fr_auto]">
         <div>
-          <div className="mb-2 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-red-300">
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-red-300">
             <span className="relative flex h-2 w-2">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-75" />
               <span className="relative inline-flex h-2 w-2 rounded-full bg-red-500" />
             </span>
-            Critical · Live Alert
+            <span>Critical · At Risk</span>
+            {score >= 100 && callPlacedAt && (
+              <>
+                <span className="inline-flex items-center gap-1 rounded-md border border-red-500/60 bg-red-500/15 px-2 py-0.5 font-mono text-[10px] text-red-200">
+                  <span className="relative flex h-1.5 w-1.5">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />
+                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-red-400" />
+                  </span>
+                  Call Placed
+                </span>
+                <span className="font-mono text-[10px] text-red-300/80">
+                  Alert call placed at{" "}
+                  {callPlacedAt.toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </span>
+              </>
+            )}
           </div>
           <h2 className="text-3xl font-semibold tracking-tight text-smoke">
             {deal.companyName}
@@ -490,7 +550,11 @@ function VoltaireSpotlight({
             </div>
             <div className="mt-2 flex items-center gap-3 text-base">
               <span className="text-red-300/90">predicted lost in</span>
-              <span className="flex items-baseline gap-1 font-mono font-semibold text-red-400">
+              <span
+                className={`flex items-baseline gap-1 font-mono font-semibold text-red-400 ${
+                  score >= 100 ? "animate-pulse text-red-500" : ""
+                }`}
+              >
                 <Slot value={d} unit="d" />
                 <span className="text-red-300/60">:</span>
                 <Slot value={h} unit="h" />
@@ -499,6 +563,11 @@ function VoltaireSpotlight({
                 <span className="text-red-300/60">:</span>
                 <Slot value={s} unit="s" />
               </span>
+              {score >= 100 && (
+                <span className="ml-2 inline-flex items-center gap-1 rounded-md border border-red-500/70 bg-red-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-red-100 animate-pulse">
+                  ☎ ALERT CALL PLACED
+                </span>
+              )}
             </div>
           </div>
 
@@ -648,5 +717,107 @@ function MetricCard({
       </div>
       <div className="mt-2 text-[12px] text-smoke-dim">{sub}</div>
     </div>
+  );
+}
+
+function RiskEscalationTimeline({
+  rows,
+  liveScore,
+  companyName,
+}: {
+  rows: VoltaireTimelineRow[];
+  liveScore: number;
+  companyName: string;
+}) {
+  // Render only real DB rows. Mark a row as "live" if its id is not one of
+  // the seeded historical calls — that means it was just written by the
+  // pipeline and the demo is in its live escalation moment. Before the demo
+  // fires there are 3 rows; after analyze there are 4; after auto-reset back
+  // to 3. No synthetic pseudo-rows.
+  const SEEDED = new Set([
+    "risk_voltaire_call_1",
+    "risk_voltaire_call_2",
+    "risk_voltaire_call_3",
+  ]);
+  void liveScore;
+  const allPoints = rows.map((r, i) => ({
+    label: `Call ${i + 1}`,
+    sub: SEEDED.has(r.id)
+      ? new Date(r.created_at).toLocaleDateString(undefined, {
+          month: "short",
+          day: "numeric",
+        })
+      : "Live",
+    score: r.risk_score,
+    live: !SEEDED.has(r.id),
+  }));
+
+  function toneFor(s: number) {
+    if (s >= 90) return { bar: "bg-red-500", text: "text-red-400", ring: "ring-red-500/40" };
+    if (s >= 70) return { bar: "bg-orange-400", text: "text-orange-300", ring: "ring-orange-400/30" };
+    if (s >= 40) return { bar: "bg-yellow-400", text: "text-yellow-300", ring: "ring-yellow-400/30" };
+    return { bar: "bg-neon", text: "text-neon", ring: "ring-neon/30" };
+  }
+
+  return (
+    <section className="rounded-2xl border border-soft bg-card/80 p-6 shadow-[0_30px_60px_-30px_rgba(0,0,0,0.9)] backdrop-blur-sm">
+      <div className="mb-4 flex items-end justify-between gap-3">
+        <div>
+          <div className="text-[10px] font-medium uppercase tracking-[0.22em] text-smoke-faint">
+            Risk Escalation · {companyName}
+          </div>
+          <h2 className="mt-1 text-[17px] font-semibold tracking-tight text-smoke">
+            How this deal got to 100/100
+          </h2>
+          <p className="mt-1 text-[13px] text-smoke-dim">
+            Pattern confidence climbed across {allPoints.length} calls. Live
+            analysis at right.
+          </p>
+        </div>
+        {liveScore >= 100 && (
+          <span className="inline-flex items-center gap-1 rounded-md border border-red-500/60 bg-red-500/15 px-2 py-0.5 font-mono text-[10px] text-red-200 animate-pulse">
+            ☎ ALERT CALL PLACED
+          </span>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+        {allPoints.map((p) => {
+          const t = toneFor(p.score);
+          return (
+            <div
+              key={p.label + p.sub}
+              className={`relative rounded-xl border bg-elev p-4 transition ${
+                p.live && p.score >= 100
+                  ? "border-red-500/60 ring-2 ring-red-500/40 animate-pulse"
+                  : "border-soft"
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <div className="text-[10px] uppercase tracking-[0.22em] text-smoke-faint">
+                  {p.label}
+                </div>
+                <div className="text-[10px] text-smoke-faint">{p.sub}</div>
+              </div>
+              <div className={`mt-3 text-3xl font-semibold tabular-nums ${t.text}`}>
+                {p.score}
+                <span className="text-base text-smoke-faint">/100</span>
+              </div>
+              <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-black/40">
+                <div
+                  className={`h-full ${t.bar} transition-[width] duration-1000 ease-out`}
+                  style={{ width: `${Math.max(2, p.score)}%` }}
+                />
+              </div>
+              {p.live && (
+                <div className="mt-2 text-[11px] font-mono text-smoke-dim">
+                  ← Memory matched · pattern fire
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }

@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import Footer from "@/components/Footer";
 import Nav from "@/components/Nav";
@@ -24,6 +23,10 @@ const LOG_LINES = [
   "→ Running cosine match against 9-deal memory...",
   "→ 2 patterns matched: Price Shock + Champion Fade (94%)",
   "→ Risk score: 100/100 · $2.4M ARR at risk",
+  "→ Risk threshold exceeded — 100/100...",
+  "→ Pattern matched: Price Shock + Champion Fade...",
+  "→ Twilio: placing urgent call to sales manager...",
+  "→ Call connected. Alert delivered.",
   "→ Photon Spectrum → iMessage dispatched to rep.",
 ];
 
@@ -38,8 +41,6 @@ export default function HomeWrapper() {
 }
 
 function Home() {
-  const searchParams = useSearchParams();
-  const live = searchParams?.get("live") === "1";
   const [transcript, setTranscript] = useState(VOLTAIRE_BODY);
   const [dealName, setDealName] = useState("Q3 Enterprise Expansion");
   const [companyName, setCompanyName] = useState("Voltaire Robotics");
@@ -112,6 +113,17 @@ function Home() {
                 butterbase: r.source.butterbase,
                 kuzu: r.source.kuzu,
               });
+              // Stash CALL PLACED timestamp so dashboard shows real call time
+              if (typeof window !== "undefined" && r.twilioCallSid) {
+                try {
+                  window.sessionStorage.setItem(
+                    `dealghost:lastCallAt:${(r.deal.companyName ?? "").toLowerCase()}`,
+                    String(Date.now())
+                  );
+                } catch {
+                  // ignore storage failures
+                }
+              }
               appendLog(`✓ pipeline complete · risk ${r.riskAssessment.riskScore}/100`);
             } else if (msg.kind === "error") {
               appendLog(`⚠ pipeline error · ${msg.message} · falling back to mock`);
@@ -132,7 +144,7 @@ function Home() {
     setShownLines([]);
     setLiveResult(null);
     setSubmitted(true);
-    if (live) runLivePipeline();
+    runLivePipeline();
   };
 
   return (
@@ -347,11 +359,9 @@ function Home() {
           </section>
         </main>
 
-        {live && (
-          <div className="fixed bottom-4 right-4 z-30 rounded-full border border-[var(--neon-dim)]/50 bg-[rgba(52,255,138,0.1)] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-neon backdrop-blur">
-            ● Live Pipeline · ?live=1
-          </div>
-        )}
+        <div className="fixed bottom-4 right-4 z-30 rounded-full border border-[var(--neon-dim)]/50 bg-[rgba(52,255,138,0.1)] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-neon backdrop-blur">
+          ● Live Pipeline
+        </div>
 
         <Footer />
       </div>

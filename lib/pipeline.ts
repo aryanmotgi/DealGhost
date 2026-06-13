@@ -21,6 +21,50 @@ import type {
   SignalType,
 } from "@/types";
 
+// Twilio call dedup — suppress repeat outbound calls to the same company
+// within the cooldown window. Module-level Map persists across requests in
+// the same Next.js dev process.
+const TWILIO_COOLDOWN_MS = 60_000;
+const lastTwilioCallByCompany = new Map<string, number>();
+
+// Demo auto-reset: after a Voltaire risk=100 fires, wait DEMO_RESET_MS, then
+// (a) delete the score=100 risk_assessment via the always-on butterbase fn,
+// (b) clear the Twilio cooldown for the company so the next demo can ring.
+// `pendingResetByCompany` prevents stacking multiple timers if the pipeline
+// runs several times within the window.
+const DEMO_RESET_MS = 2 * 60 * 1000;
+const pendingResetByCompany = new Map<string, NodeJS.Timeout>();
+
+function scheduleDemoReset(companyName: string) {
+  const key = companyName.trim().toLowerCase();
+  const existing = pendingResetByCompany.get(key);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(async () => {
+    pendingResetByCompany.delete(key);
+    try {
+      const base = process.env.BUTTERBASE_BASE_URL;
+      const auth = process.env.BUTTERBASE_API_KEY;
+      if (!base || !auth) return;
+      const res = await fetch(`${base}/fn/reset-voltaire-demo`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${auth}` },
+      });
+      const text = await res.text();
+      // eslint-disable-next-line no-console
+      console.info(`[demo-reset] ${res.status} ${text}`);
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error(`[demo-reset] failed: ${(err as Error).message}`);
+    }
+    lastTwilioCallByCompany.delete(key);
+    // eslint-disable-next-line no-console
+    console.info(`[demo-reset] cooldown cleared for ${key}`);
+  }, DEMO_RESET_MS);
+  pendingResetByCompany.set(key, timer);
+  // eslint-disable-next-line no-console
+  console.info(`[demo-reset] scheduled for ${key} in ${DEMO_RESET_MS / 1000}s`);
+}
+
 const SEVERITY_WEIGHT: Record<Signal["severity"], number> = {
   high: 30,
   medium: 15,
@@ -191,6 +235,7 @@ export interface PipelineResult {
   skillsRaw: AllSkillsResult;
   source: { nebius: "live" | "mock"; butterbase: "live" | "mock"; kuzu: "ok" | "skipped" };
   steps: PipelineProgressEvent[];
+  twilioCallSid?: string;
 }
 
 /**
@@ -277,6 +322,7 @@ export async function processTranscript(
   let dealSaved = false;
   let signalsOk = 0;
   let signalsFail = 0;
+  let signalsSkippedDup = 0;
   const signalErrors: string[] = [];
 
   try {
@@ -287,11 +333,25 @@ export async function processTranscript(
   }
 
   if (dealSaved) {
+    // Per-type dedupe — pipeline can rerun on the same deal; we don't want
+    // the same signal type to land 6× in the DB. Skip any type already saved.
+    let existingTypes = new Set<string>();
+    try {
+      const existing = await butterbase.getSignalsForDeal(baseDeal.id);
+      existingTypes = new Set(existing.map((s) => s.type));
+    } catch {
+      // ignore — fall through; worst case we insert duplicates as before
+    }
     for (const s of baseDeal.signals) {
+      if (existingTypes.has(s.type)) {
+        signalsSkippedDup++;
+        continue;
+      }
       try {
         await butterbase.saveSignal(s, baseDeal.id, {
           idempotencyKey: `${baseDeal.id}:${s.id}`,
         });
+        existingTypes.add(s.type);
         signalsOk++;
       } catch (err) {
         signalsFail++;
@@ -302,9 +362,10 @@ export async function processTranscript(
 
   if (dealSaved && signalsFail === 0) {
     butterbaseSource = butterbase.mode === "live" ? "live" : "mock";
+    const dupNote = signalsSkippedDup > 0 ? ` (${signalsSkippedDup} duplicate types skipped)` : "";
     tick(
       "butterbase:saved",
-      `Deal + ${signalsOk}/${baseDeal.signals.length} signals persisted (${butterbaseSource})`
+      `Deal + ${signalsOk}/${baseDeal.signals.length} signals persisted (${butterbaseSource})${dupNote}`
     );
   } else if (dealSaved) {
     butterbaseSource = butterbase.mode === "live" ? "live" : "mock";
@@ -354,7 +415,7 @@ export async function processTranscript(
     tick("butterbase:risk_failed", `Risk persist failed: ${(err as Error).message}`);
   }
 
-  // 5c) Substrate write-side: propose decision + draft action for high-risk deals
+  // 5c) Substrate write-side: record decision + per-signal learnings
   try {
     await substrate.propose("record_decision", {
       title: `Risk ${assessment.riskScore}/100 on ${companyName}`,
@@ -363,16 +424,69 @@ export async function processTranscript(
     });
     tick("substrate:decision", `Decision recorded in substrate ledger`);
 
-    if (assessment.riskScore >= 70) {
-      await substrate.propose("send_email_draft", {
-        to: "rep@dealghost.dev",
-        subject: `URGENT: ${companyName} risk ${assessment.riskScore}/100`,
-        body: assessment.recommendation,
-      });
-      tick("substrate:proposed", `Email draft proposed — awaiting approval in /inbox`);
+    for (const s of assessment.topSignals.slice(0, 3)) {
+      try {
+        await substrate.propose("record_learning", {
+          title: `Signal ${s.type} on ${companyName}`,
+          description: s.description.slice(0, 1500),
+        });
+      } catch {
+        // best-effort
+      }
     }
   } catch (err) {
     tick("substrate:skipped", `Substrate write skipped: ${(err as Error).message}`);
+  }
+
+  // 5d) Twilio outbound call on high-risk open deals (non-blocking + deduped)
+  let twilioCallSid: string | undefined;
+  if (assessment.riskScore >= 70 && status === "open") {
+    const key = companyName.trim().toLowerCase();
+    const last = lastTwilioCallByCompany.get(key) ?? 0;
+    const since = Date.now() - last;
+    if (since < TWILIO_COOLDOWN_MS) {
+      tick(
+        "twilio:throttled",
+        `cooldown active — last call ${Math.round(since / 1000)}s ago`
+      );
+    } else {
+      lastTwilioCallByCompany.set(key, Date.now());
+      twilioCallSid = "pending";
+      tick("twilio:calling", `${process.env.TWILIO_TO_NUMBER ?? "+14088166305"}`);
+      // Fire-and-forget. SID logged async — do NOT await; demo returns now.
+      void (async () => {
+        try {
+          const { makeAlertCall } = await import("@/lib/twilio");
+          const call = (await Promise.race([
+            makeAlertCall(
+              assessment.riskScore,
+              dealName,
+              assessment.topSignals.map((s) => s.type)
+            ),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error("Twilio timeout 10s")), 10_000)
+            ),
+          ])) as { sid: string };
+          // eslint-disable-next-line no-console
+          console.info(`[twilio:dispatched] call SID: ${call.sid}`);
+        } catch (err) {
+          // eslint-disable-next-line no-console
+          console.error(`[twilio:failed] ${(err as Error).message}`);
+        }
+      })();
+      tick("twilio:dispatched", "call placed (non-blocking, see server log for SID)");
+    }
+  }
+
+  // 5e) Auto-reset demo state 2 min after a Voltaire risk=100 fires.
+  // Deletes the score=100 risk_assessment via the always-on butterbase fn,
+  // clears Twilio cooldown so the next demo run can ring again.
+  if (
+    assessment.riskScore >= 100 &&
+    status === "open" &&
+    isVoltaire(companyName)
+  ) {
+    scheduleDemoReset(companyName);
   }
 
   // 6) Graph context (may include similar lost deals)
@@ -422,5 +536,50 @@ export async function processTranscript(
     skillsRaw: skills,
     source: { nebius: skills.source, butterbase: butterbaseSource, kuzu: kuzuStatus },
     steps,
+    twilioCallSid,
   };
+}
+
+/**
+ * Lightweight post-extraction pipeline used by /api/crm-update batch path.
+ * Re-engages on high-risk; records source artifact + outcome learning.
+ */
+export async function runPostExtractionPipeline(opts: {
+  transcriptId: string;
+  company: string;
+  outcome: string;
+  transcript: string;
+  rep: string;
+  signals: Signal[];
+  riskScore: number;
+}): Promise<Array<{ step: string; detail: string; result?: unknown }>> {
+  const steps: Array<{ step: string; detail: string; result?: unknown }> = [];
+
+  if (opts.riskScore >= 70 && opts.outcome === "OPEN") {
+    try {
+      const { substrate } = await import("@/lib/substrate");
+      const r = await substrate.propose("record_decision", {
+        title: `High risk on ${opts.company} (${opts.riskScore}/100)`,
+        kind: "operational",
+        rationale: `Top signals: ${opts.signals.map((s) => s.type).join(", ")}`,
+      });
+      steps.push({
+        step: "substrate:decision_recorded",
+        detail: `action ${r.action_id}`,
+        result: r,
+      });
+    } catch (err) {
+      steps.push({
+        step: "substrate:decision_failed",
+        detail: (err as Error).message,
+      });
+    }
+  } else {
+    steps.push({
+      step: "substrate:decision_skipped",
+      detail: `risk ${opts.riskScore}/100 below threshold or outcome=${opts.outcome}`,
+    });
+  }
+
+  return steps;
 }

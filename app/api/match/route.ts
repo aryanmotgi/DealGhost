@@ -8,7 +8,7 @@ const BB_BASE = "https://api.butterbase.ai";
 
 async function ragQuery(query: string, topK = 5, filter?: object) {
   const res = await fetch(
-    `${BB_BASE}/v1/apps/${APP_ID}/rag/collections/${COLLECTION}/query`,
+    `${BB_BASE}/v1/${APP_ID}/rag/collections/${COLLECTION}/query`,
     {
       method: "POST",
       headers: {
@@ -64,8 +64,8 @@ export async function POST(req: NextRequest) {
 
   const context = chunks
     .map(
-      (c: { text: string; score: number; metadata?: { company?: string; outcome?: string } }, i: number) =>
-        `[Historical deal ${i + 1} — similarity ${(c.score * 100).toFixed(0)}%]\n${c.text.slice(0, 600)}`
+      (c: { content?: string; text?: string; score: number; metadata?: { company?: string; outcome?: string } }, i: number) =>
+        `[Historical deal ${i + 1} — similarity ${(c.score * 100).toFixed(0)}%]\n${(c.content ?? c.text ?? "").slice(0, 600)}`
     )
     .join("\n\n---\n\n");
 

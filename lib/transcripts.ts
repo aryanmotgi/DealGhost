@@ -597,6 +597,154 @@ Deal started: May 17, 2026 (18 days ago)
 OUTCOME: OPEN
 `,
   }),
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // VOLTAIRE — Call 1 of 3 — Discovery (6 weeks ago)
+  // ─────────────────────────────────────────────────────────────────────────
+  t({
+    id: "tx_voltaire_call_1",
+    company: "Voltaire Robotics",
+    callType: "Discovery (Call 1 of 3)",
+    date: "2026-05-02",
+    durationMin: 41,
+    rep: "Marcus Chen",
+    contact: "Sarah Chen",
+    contactTitle: "VP of Sales",
+    outcome: "OPEN",
+    body: `VERTEX SALES — GONG TRANSCRIPT
+Meeting: Voltaire Robotics — Discovery (Call 1 of 3)
+Date: May 2, 2026
+Duration: 41 minutes
+Rep: Marcus Chen
+Contact: Sarah Chen, VP of Sales
+
+[00:00] Marcus: Sarah, appreciate you carving out the time. Walk me through what triggered this eval.
+[00:18] Sarah: We're rebuilding the sales org around outbound. Series B closed in March, headcount doubles by Q3. We need a way to see deals slipping before they slip.
+[00:55] Marcus: Got it. Today, when a deal goes sideways, how does the team find out?
+[01:10] Sarah: Honestly, post-mortem. We notice maybe three weeks late. CRM data is useless — reps update it after the call goes bad.
+[03:22] Marcus: Let me show you how Vertex catches the signals in-call. [demo runs]
+[09:40] Sarah: Yeah, this is interesting. The pattern matching against past lost deals — that's the part I haven't seen anywhere else.
+[12:05] Marcus: How's the team structured right now?
+[12:18] Sarah: Six AEs, two SDRs, me. CRO above me, she's running the Series B narrative — heads-down with the board.
+[15:30] Marcus: When you've evaluated tools like this before, what's the budget shape?
+[15:42] Sarah: We've looked. Honest answer — the number matters. We modeled twenty-eight for this category in FY26.
+[16:10] Marcus: For context, teams your size land around $48K with us — but happy to walk through ROI on the next call.
+[16:32] Sarah: Forty-eight is a stretch off the bat. Let's see what the demo data tells me. Send pricing in writing.
+[22:00] Marcus: Who else should be in the loop?
+[22:10] Sarah: For now just me. If it gets past sniff test I'll loop in my CRO.
+[28:45] Sarah: I'll also tell you — we're talking to a couple of others. Relay's been in our inbox.
+[28:58] Marcus: Relay does call recording. Different category.
+[29:12] Sarah: Sure, but the AI summary is what got the team's attention. We'll see.
+[34:20] Marcus: Let's do a follow-up next week — I'll bring deal-save case studies.
+[34:35] Sarah: Sounds good. Send the pricing doc and we'll regroup.
+[40:00] Marcus: Thanks Sarah.
+
+OUTCOME: OPEN
+`,
+  }),
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // VOLTAIRE — Call 2 of 3 — Follow-up (3 weeks ago)
+  // ─────────────────────────────────────────────────────────────────────────
+  t({
+    id: "tx_voltaire_call_2",
+    company: "Voltaire Robotics",
+    callType: "Follow-up (Call 2 of 3)",
+    date: "2026-05-23",
+    durationMin: 33,
+    rep: "Marcus Chen",
+    contact: "Sarah Chen",
+    contactTitle: "VP of Sales",
+    outcome: "OPEN",
+    body: `VERTEX SALES — GONG TRANSCRIPT
+Meeting: Voltaire Robotics — Follow-up (Call 2 of 3)
+Date: May 23, 2026
+Duration: 33 minutes
+Rep: Marcus Chen
+Contact: Sarah Chen, VP of Sales
+
+[00:00] Marcus: Sarah, hey. Thanks for jumping back on. Did the team get to look at the ROI model?
+[00:20] Sarah: I shared it with two of the AEs. Mixed reactions.
+[00:38] Marcus: What's the pushback?
+[00:48] Sarah: Mostly the number. Forty-eight is still well above what we have allocated. We've been holding firm at twenty-eight for FY26.
+[02:10] Marcus: I hear you. Could we structure it as an annual with quarterly milestones — show the value before you commit the full amount?
+[02:32] Sarah: Maybe. Send me what that looks like. Not promising anything.
+[05:00] Marcus: Anything from the rest of the team after they ran the demo data?
+[05:15] Sarah: One of my AEs liked it. The other thought Relay covers enough. They've been actively pitching us.
+[05:48] Marcus: Relay's positioning is different — they're transcription-first, not signal-first.
+[06:00] Sarah: I know the differences on paper. The team sees them as comparable. Their pricing is also a lot easier.
+[09:30] Marcus: What would it take to bring your CRO into the conversation? Helpful for context on the deal-save framing.
+[09:42] Sarah: She's not joining vendor evals right now. Series B announcement is in two weeks and that's where her attention is.
+[10:15] Marcus: Got it. So the call right now is yours.
+[10:22] Sarah: Yeah. And I'm trying to make it work, but the price keeps coming back.
+[15:00] Marcus: Walk me through what success in 90 days looks like.
+[15:15] Sarah: Two saves on deals that would've otherwise slipped. Three pattern alerts that get a rep to course-correct.
+[18:40] Marcus: That's exactly the kind of outcome we measure on.
+[18:50] Sarah: Right. Look, let me think about it. Send the phased pricing option and I'll come back to you.
+[24:00] Marcus: Are we good to lock a follow-up for next week?
+[24:12] Sarah: Friday works. Maybe. I'll confirm by Wednesday.
+[28:15] Marcus: Sounds good. Thanks Sarah.
+
+[INTERNAL NOTE — May 27: phased pricing options sent. No response yet.]
+
+OUTCOME: OPEN
+`,
+  }),
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // VOLTAIRE — Call 3 of 3 — Danger Zone (1 week ago)
+  // ─────────────────────────────────────────────────────────────────────────
+  t({
+    id: "tx_voltaire_call_3",
+    company: "Voltaire Robotics",
+    callType: "Pricing Check-in (Call 3 of 3)",
+    date: "2026-06-06",
+    durationMin: 19,
+    rep: "Marcus Chen",
+    contact: "Sarah Chen",
+    contactTitle: "VP of Sales",
+    outcome: "OPEN",
+    body: `VERTEX SALES — GONG TRANSCRIPT
+Meeting: Voltaire Robotics — Pricing Check-in (Call 3 of 3)
+Date: June 6, 2026
+Duration: 19 minutes
+Rep: Marcus Chen
+Contact: Sarah Chen, VP of Sales
+
+[00:00] Marcus: Hey Sarah. Thanks for hopping on.
+[00:07] Sarah: Hey.
+[00:12] Marcus: Did you get a chance to look at the phased pricing breakdown?
+[00:20] Sarah: Yeah.
+[00:25] Marcus: And what was your take?
+[00:32] Sarah: It's really not in our range.
+[01:00] Marcus: Even the phased entry tier?
+[01:08] Sarah: No.
+[01:20] Marcus: Okay — would it help to get my VP on the next call to flex on the structure?
+[01:30] Sarah: I don't think so.
+[01:38] Marcus: What about bringing your CRO in? It might help to have her in the conversation given the budget shape.
+[01:50] Sarah: She's not joining.
+[02:15] Marcus: Sarah, just being direct — is the deal still alive?
+[02:24] Sarah: Let me think about it.
+[03:00] Marcus: Anything specific I can address? Pricing, scope, timing —
+[03:08] Sarah: No, I just need time.
+[06:00] Marcus: Have you taken a meeting with Relay since we last spoke?
+[06:12] Sarah: We've talked.
+[06:20] Marcus: How did that go?
+[06:25] Sarah: It went fine.
+[09:30] Marcus: Is there a follow-up window that works on your end this week?
+[09:38] Sarah: I'll get back to you.
+[14:00] Marcus: Sarah, last call you said you'd confirm by Wednesday — what changed?
+[14:10] Sarah: I had a lot going on.
+[17:45] Marcus: Okay. I'll send a short note and a calendar slot for Friday. Take care.
+[17:55] Sarah: Thanks.
+
+[INTERNAL NOTE — Jun 6: Sarah disengaged, single-word answers. Champion silence pattern.]
+[INTERNAL NOTE — Jun 9: Friday follow-up email sent. No response.]
+[INTERNAL NOTE — Jun 12: Second nudge. No response.]
+
+OUTCOME: OPEN
+`,
+  }),
 ];
 
 export const lostTranscripts = transcripts.filter((x) => x.outcome === "LOST");

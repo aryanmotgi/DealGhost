@@ -118,7 +118,7 @@ export async function POST(req: NextRequest) {
 
   // 6. Build skill output map for substrate memory
   const skillOutputMap: Record<string, object> = {};
-  for (const sr of skillResults) skillOutputMap[sr.skill] = sr.output;
+  for (const sr of skillResults) skillOutputMap[sr.skill] = sr.output as object;
 
   // 7. Save full sale memory to substrate (artifact + entities + decision + per-skill learnings)
   const memoryActionIds = await saveSaleMemory({

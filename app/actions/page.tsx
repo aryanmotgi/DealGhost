@@ -186,11 +186,11 @@ function ActionRow({
           </span>
         </div>
         <p className="text-[14px] font-medium text-smoke">{title}</p>
-        {(action.payload?.description || action.payload?.rationale) && (
+        {(action.payload?.description || action.payload?.rationale) ? (
           <p className="text-[12px] text-smoke-faint">
-            {(action.payload.description ?? action.payload.rationale) as string}
+            {String(action.payload.description ?? action.payload.rationale ?? "")}
           </p>
-        )}
+        ) : null}
         <p className="font-mono text-[10px] text-smoke-faint/40">{action.id} · {timeAgo(action.created_at)}</p>
       </div>
 

@@ -776,3 +776,82 @@ export class ButterbaseClient {
 // ─── Singleton ─────────────────────────────────────────────────────────────
 
 export const butterbase = new ButterbaseClient();
+
+// ─── Substrate-flavored helpers (used by /api/alert, /api/crm-update) ─────
+// Imports kept inline to avoid pulling server-only substrate client into the
+// client bundle when butterbase is read-only-referenced from a Server Component.
+
+/**
+ * Propose a re-engagement decision in Substrate. Recorded as record_decision —
+ * email delivery is now handled by Twilio outbound call from the pipeline.
+ */
+export async function proposeReEngagement(
+  dealName: string,
+  repName: string,
+  reason: string
+): Promise<{ action_id: string; verdict: unknown; requires_approval: boolean }> {
+  const { substrate } = await import("@/lib/substrate");
+  return substrate.propose("record_decision", {
+    title: `Re-engage ${dealName} (rep: ${repName})`,
+    kind: "operational",
+    rationale: reason,
+  });
+}
+
+/**
+ * Persist a full sale memory snapshot to Substrate (artifact + decision +
+ * per-skill learnings). Returns the ids of the proposed actions.
+ */
+export async function saveSaleMemory(opts: {
+  transcriptId: string;
+  transcriptBody: string;
+  company: string;
+  rep: string;
+  contact: string;
+  contactTitle: string;
+  outcome: "WON" | "LOST" | "OPEN";
+  riskScore: number;
+  skillOutputs: Record<string, object>;
+  topSignals: string[];
+  recommendation: string;
+}): Promise<string[]> {
+  const { substrate } = await import("@/lib/substrate");
+  const ids: string[] = [];
+
+  try {
+    const artifact = await substrate.propose("upsert_source_artifact", {
+      kind: "call_transcript",
+      title: `${opts.company} — Call Transcript`,
+      content: opts.transcriptBody,
+      external_id: opts.transcriptId,
+    });
+    ids.push(artifact.action_id);
+  } catch {
+    // best-effort
+  }
+
+  try {
+    const decision = await substrate.propose("record_decision", {
+      title: `Risk ${opts.riskScore}/100 on ${opts.company}`,
+      kind: "operational",
+      rationale: opts.recommendation,
+    });
+    ids.push(decision.action_id);
+  } catch {
+    // best-effort
+  }
+
+  for (const [skill, output] of Object.entries(opts.skillOutputs)) {
+    try {
+      const learning = await substrate.propose("record_learning", {
+        title: `${skill} — ${opts.company}`,
+        description: JSON.stringify(output).slice(0, 1500),
+      });
+      ids.push(learning.action_id);
+    } catch {
+      // best-effort
+    }
+  }
+
+  return ids;
+}

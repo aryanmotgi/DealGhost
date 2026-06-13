@@ -5,13 +5,14 @@ import { usePathname } from "next/navigation";
 
 const LINKS = [
   { href: "/", label: "Transcripts" },
-  { href: "/dashboard", label: "Patterns" },
+  { href: "/dashboard", label: "Dashboard" },
   { href: "/graph", label: "Graph" },
   { href: "/playbook", label: "Playbook" },
   { href: "/alerts", label: "Alerts" },
   { href: "/ledger", label: "Ledger" },
   { href: "/actions", label: "Actions" },
   { href: "/social", label: "Social" },
+  { href: "/inbox", label: "Inbox" },
 ];
 
 function Logo() {
