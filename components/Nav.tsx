@@ -9,6 +9,7 @@ const LINKS = [
   { href: "/graph", label: "Graph" },
   { href: "/playbook", label: "Playbook" },
   { href: "/alerts", label: "Alerts" },
+  { href: "/ledger", label: "Ledger" },
 ];
 
 function Logo() {

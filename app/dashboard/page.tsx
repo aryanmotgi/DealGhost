@@ -82,6 +82,29 @@ export default function Dashboard() {
   });
 
   const [alertSent, setAlertSent] = useState(false);
+  const [alertActionId, setAlertActionId] = useState<string | null>(null);
+  const [alertVerdict, setAlertVerdict] = useState<string | null>(null);
+
+  async function handleSendAlert() {
+    if (!voltaire) return;
+    try {
+      const res = await fetch("/api/alert", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dealName: voltaire.companyName,
+          repName: "Marcus Chen",
+          reason: `Risk score ${voltaire.score}/100 — Price Shock + Champion Fade pattern matched. Champion silent. ${formatARR(voltaire.arrAtRisk ?? 0)} ARR at risk.`,
+        }),
+      });
+      const data = await res.json();
+      setAlertActionId(data.action_id ?? null);
+      setAlertVerdict(data.verdict?.result ?? "proposed");
+    } catch {
+      setAlertVerdict("error");
+    }
+    setAlertSent(true);
+  }
 
   return (
     <div className="relative min-h-screen overflow-hidden">
@@ -105,7 +128,7 @@ export default function Dashboard() {
             <VoltaireSpotlight
               deal={voltaire}
               score={voltaire.score}
-              onSendAlert={() => setAlertSent(true)}
+              onSendAlert={handleSendAlert}
             />
           )}
 
@@ -336,10 +359,16 @@ export default function Dashboard() {
 
       <Toast
         open={alertSent}
-        title="iMessage Alert Sent"
-        message="Alert sent to Marcus Chen via iMessage — champion re-engagement recommended."
-        variant="success"
-        onClose={() => setAlertSent(false)}
+        title="Re-engagement Proposed"
+        message={
+          alertActionId
+            ? `Substrate action ${alertActionId} — verdict: ${alertVerdict ?? "proposed"}. View in Ledger.`
+            : alertVerdict === "error"
+              ? "Substrate not provisioned yet. Provision at butterbase.ai first."
+              : "Re-engagement commitment proposed to Butterbase Substrate."
+        }
+        variant={alertVerdict === "error" ? "danger" : "success"}
+        onClose={() => { setAlertSent(false); setAlertActionId(null); setAlertVerdict(null); }}
       />
     </div>
   );
