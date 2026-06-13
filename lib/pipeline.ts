@@ -58,12 +58,12 @@ function objectionToSignalType(o: ObjectionItem): SignalType {
 }
 
 /**
- * Maps 5-skill output → canonical `Signal[]`.
+ * Maps 5-skill output (Challenger Sale) → canonical `Signal[]`.
  */
 export function skillsToSignals(
   dealId: string,
   skills: AllSkillsResult,
-  primaryPainEnrichment: string
+  keyInsight: string
 ): Signal[] {
   const out: Signal[] = [];
 
@@ -72,8 +72,8 @@ export function skillsToSignals(
     const type = objectionToSignalType(o);
     const baseDesc = o.description.trim();
     const enriched =
-      i === 0 && primaryPainEnrichment
-        ? `${baseDesc} · root pain: ${primaryPainEnrichment}`
+      i === 0 && keyInsight
+        ? `${baseDesc} · rep insight: ${keyInsight}`
         : baseDesc;
     out.push({
       id: genId("sig"),
@@ -86,49 +86,61 @@ export function skillsToSignals(
     });
   });
 
-  // From relationship — exec sponsor + champion engagement + red flags
-  const rel = skills.relationship;
-  if (!rel.executiveSponsor) {
+  // From stakeholders — exec sponsor + champion strength + stakeholder gap
+  const st = skills.stakeholders;
+  if (!st.economic_buyer.engaged) {
     out.push({
       id: genId("sig"),
       type: "no_executive_sponsor",
-      description: `No executive sponsor present. Power holder: ${rel.powerHolder}.`,
+      description: `Economic buyer not engaged: ${st.economic_buyer.name || "unknown"} (${st.economic_buyer.title}). Gap: ${st.stakeholder_gap}`,
       severity: "high",
       minuteInCall: 4,
       source: "ai",
     });
   }
-  if (rel.championEngagement === "low" || rel.championEngagement === "absent") {
+  if (st.champion.strength === "weak" || st.champion.strength === "absent") {
     out.push({
       id: genId("sig"),
       type: "champion_disengaged",
-      description: `Champion engagement: ${rel.championEngagement}. ${rel.redFlags.slice(0, 2).join(" · ")}`,
-      severity: rel.championEngagement === "absent" ? "high" : "medium",
+      description: `Champion ${st.champion.name || "unknown"} strength: ${st.champion.strength}. Blockers: ${st.blockers.slice(0, 2).join(" · ")}`,
+      severity: st.champion.strength === "absent" ? "high" : "medium",
       minuteInCall: 0,
       source: "ai",
     });
   }
 
-  // From sentiment
-  if (skills.sentiment.trajectory === "cooling" || skills.sentiment.trajectory === "cold-throughout") {
+  // From momentum — stalling/reversing + drift signals
+  if (skills.momentum.momentum === "stalling" || skills.momentum.momentum === "reversing") {
     out.push({
       id: genId("sig"),
       type: "sentiment_negative",
-      description: `${skills.sentiment.keyMoment} (trajectory: ${skills.sentiment.trajectory})`,
-      severity: skills.sentiment.trajectory === "cold-throughout" ? "high" : "medium",
-      minuteInCall: skills.sentiment.minuteOfShift,
+      description: `${skills.momentum.key_moment} (momentum: ${skills.momentum.momentum})`,
+      severity: skills.momentum.momentum === "reversing" ? "high" : "medium",
+      minuteInCall: skills.momentum.minute,
       source: "ai",
     });
   }
 
-  // From productFit
-  if (skills.productFit.fitScore < 0.5) {
+  // From control — no next step committed
+  if (!skills.control.next_step_committed) {
+    out.push({
+      id: genId("sig"),
+      type: "follow_up_missed",
+      description: `No next step committed. Control score: ${skills.control.control_score}/100. Pushback quality: ${skills.control.pushback_quality}.`,
+      severity: skills.control.control_score < 30 ? "high" : "medium",
+      minuteInCall: 0,
+      source: "ai",
+    });
+  }
+
+  // From teach — if rep was just investigating (not teaching), flag low insight delivery
+  if (!skills.teach.insight_delivered || skills.teach.reframe_quality === "absent") {
     out.push({
       id: genId("sig"),
       type: "category_fit",
-      description: `Fit score ${skills.productFit.fitScore.toFixed(2)} · gaps: ${skills.productFit.gaps.join("; ")}`,
-      severity: skills.productFit.fitScore < 0.35 ? "high" : "medium",
-      minuteInCall: 0,
+      description: `Rep did not deliver a reframe (quality: ${skills.teach.reframe_quality}). Prospect reaction: ${skills.teach.prospect_reaction}.`,
+      severity: skills.teach.reframe_quality === "absent" ? "high" : "medium",
+      minuteInCall: skills.teach.minute_of_shift,
       source: "ai",
     });
   }
@@ -238,7 +250,7 @@ export async function processTranscript(
       ? new Date(Date.now() - 9 * 86400000).toISOString()
       : nowIso();
 
-  const aiSignals = skillsToSignals(dealId, skills, skills.painPoints.primaryPain);
+  const aiSignals = skillsToSignals(dealId, skills, skills.teach.key_insight);
 
   // Voltaire auto silence (deterministic)
   const autoSilence: Signal | null =

@@ -44,11 +44,11 @@ export async function POST(req: NextRequest) {
       transcriptId: tx.id,
       company: tx.company,
       skillResults: [
-        { skill: "pain_points", output: result.skillsRaw.painPoints },
+        { skill: "teach", output: result.skillsRaw.teach },
+        { skill: "stakeholders", output: result.skillsRaw.stakeholders },
+        { skill: "control", output: result.skillsRaw.control },
         { skill: "objections", output: result.skillsRaw.objections },
-        { skill: "sentiment", output: result.skillsRaw.sentiment },
-        { skill: "product_fit", output: result.skillsRaw.productFit },
-        { skill: "relationship", output: result.skillsRaw.relationship },
+        { skill: "momentum", output: result.skillsRaw.momentum },
       ],
     }),
   ]).catch(() => {});
@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
     riskScore: result.riskAssessment.riskScore,
     signalCount: result.signals.length,
     pipelineSteps: result.steps.length,
-    skillsRun: ["pain_points", "objections", "sentiment", "product_fit", "relationship"],
+    skillsRun: ["teach", "stakeholders", "control", "objections", "momentum"],
     source: result.source,
   });
 }
