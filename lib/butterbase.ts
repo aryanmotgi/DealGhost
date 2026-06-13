@@ -91,3 +91,108 @@ export async function proposeReEngagement(
 export async function listActions(limit = 50): Promise<{ actions: object[]; next?: string }> {
   return sub("GET", `/v1/me/substrate/actions?limit=${limit}`);
 }
+
+// ── Sale Memory ────────────────────────────────────────────────────────────────
+// Saves a complete post-call memory to substrate: artifact, entities, decision,
+// and per-skill learnings. Call this after skills have run on a transcript.
+
+export interface SaleMemoryInput {
+  transcriptId: string;
+  transcriptBody: string;
+  company: string;
+  rep: string;
+  contact: string;
+  contactTitle: string;
+  outcome: "WON" | "LOST" | "OPEN";
+  riskScore: number;
+  skillOutputs: Record<string, object>;  // skill name → extracted JSON
+  topSignals: string[];                  // e.g. ["pricing_objection (high)", "champion_silence (high)"]
+  recommendation: string;
+}
+
+export async function saveSaleMemory(input: SaleMemoryInput): Promise<string[]> {
+  const {
+    transcriptId, transcriptBody, company, rep, contact,
+    contactTitle, outcome, riskScore, skillOutputs, topSignals, recommendation,
+  } = input;
+
+  const tags = [`deal:${transcriptId}`, `company:${company}`, `rep:${rep}`, `outcome:${outcome.toLowerCase()}`];
+
+  const tasks: Array<() => Promise<string>> = [
+
+    // 1. Store full transcript as a durable source artifact
+    () => upsertSourceArtifact(
+      transcriptBody,
+      `${company} — Sales Call`,
+      transcriptId
+    ),
+
+    // 2. Upsert company entity
+    () => upsertEntity("company", {
+      name: company,
+      tags: [`outcome:${outcome.toLowerCase()}`, `risk:${riskScore}`],
+    }),
+
+    // 3. Upsert rep as a person entity
+    () => upsertEntity("person", {
+      name: rep,
+      role: "sales_rep",
+      tags: [`rep`],
+    }),
+
+    // 4. Upsert contact as a person entity
+    () => upsertEntity("person", {
+      name: contact,
+      role: contactTitle,
+      tags: [`prospect`, `company:${company}`],
+    }),
+
+    // 5. Record a decision if deal is closed (won or lost)
+    ...(outcome !== "OPEN" ? [() => proposeAction("record_decision", {
+      title: `Deal ${outcome}: ${company}`,
+      rationale: `${company} deal closed ${outcome}. Risk score was ${riskScore}/100. Top signals: ${topSignals.join(", ") || "none"}. ${recommendation}`,
+      kind: outcome === "WON" ? "strategic" : "operational",
+      tags,
+    }).then(r => r.action_id)] : []),
+
+    // 6. Record a learning from sentiment skill
+    ...(skillOutputs.sentiment ? [() => proposeAction("record_learning", {
+      title: `Sentiment — ${company} call`,
+      description: `Prospect sentiment: ${JSON.stringify(skillOutputs.sentiment)}. Company: ${company}. Outcome: ${outcome}.`,
+      tags,
+    }).then(r => r.action_id)] : []),
+
+    // 7. Record a learning from pain points skill
+    ...(skillOutputs.pain_points ? [() => proposeAction("record_learning", {
+      title: `Pain points — ${company}`,
+      description: `Key pain points identified: ${JSON.stringify(skillOutputs.pain_points)}`,
+      tags,
+    }).then(r => r.action_id)] : []),
+
+    // 8. Record a learning from objections skill
+    ...(skillOutputs.objections ? [() => proposeAction("record_learning", {
+      title: `Objections — ${company}`,
+      description: `Objections raised: ${JSON.stringify(skillOutputs.objections)}`,
+      tags,
+    }).then(r => r.action_id)] : []),
+
+    // 9. Record a learning from competitor intel
+    ...(skillOutputs.competitor ? [() => proposeAction("record_learning", {
+      title: `Competitor intel — ${company}`,
+      description: `Competitor intelligence from call: ${JSON.stringify(skillOutputs.competitor)}`,
+      tags,
+    }).then(r => r.action_id)] : []),
+
+    // 10. Record overall deal learning (churn signals + recommendation)
+    () => proposeAction("record_learning", {
+      title: `Deal outcome learning — ${company} (${outcome})`,
+      description: `Risk score ${riskScore}/100. Signals: ${topSignals.join(", ") || "none"}. Recommendation: ${recommendation}`,
+      tags,
+    }).then(r => r.action_id),
+  ];
+
+  const settled = await Promise.allSettled(tasks.map(fn => fn()));
+  return settled
+    .filter((r): r is PromiseFulfilledResult<string> => r.status === "fulfilled")
+    .map(r => r.value);
+}

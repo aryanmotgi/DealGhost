@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { transcripts } from "@/lib/transcripts";
 import { runAllSkills } from "@/lib/skills";
 import { runPostExtractionPipeline } from "@/lib/pipeline";
+import { saveSaleMemory } from "@/lib/butterbase";
 
 const APP_BASE = "https://api.butterbase.ai/v1/app_cw5obj9od1rd";
 const BB_KEY = process.env.BUTTERBASE_API_KEY!;
@@ -115,7 +116,26 @@ export async function POST(req: NextRequest) {
     )
   );
 
-  // 6. Run substrate pipeline (entities + learning + re-engagement if risk > 70)
+  // 6. Build skill output map for substrate memory
+  const skillOutputMap: Record<string, object> = {};
+  for (const sr of skillResults) skillOutputMap[sr.skill] = sr.output;
+
+  // 7. Save full sale memory to substrate (artifact + entities + decision + per-skill learnings)
+  const memoryActionIds = await saveSaleMemory({
+    transcriptId: tx.id,
+    transcriptBody: tx.body,
+    company: tx.company,
+    rep: tx.rep,
+    contact: tx.contact,
+    contactTitle: tx.contactTitle,
+    outcome: tx.outcome as "WON" | "LOST" | "OPEN",
+    riskScore,
+    skillOutputs: skillOutputMap,
+    topSignals: signals.map((s) => `${s.type} (${s.severity})`),
+    recommendation,
+  });
+
+  // 8. Run substrate pipeline (re-engagement if risk > 70)
   const pipelineResults = await runPostExtractionPipeline({
     transcriptId: tx.id,
     company: tx.company,
@@ -140,6 +160,7 @@ export async function POST(req: NextRequest) {
     signalCount: signals.length,
     skillsRun: skillResults.map((s) => s.skill),
     pipelineSteps: pipelineResults.length,
+    memoryActionIds,
     skillOutputs: skillResults,
   });
 }
