@@ -14,6 +14,8 @@ proactive alert.
 - **Build order:** Butterbase schema must exist before extraction functions can write to it.
   Don't assume tables exist when working on extraction.
 - **Never commit API keys.** Use `.env.local` for Nebius, Butterbase, and Photon credentials.
+- **Real deadline is 3:00 PM not 4:00 PM.** Demo video must be recorded before 4PM submission. Stop building at 3PM and record what works.
+- **Butterbase RAG is the memory layer.** Transcripts ingested via Butterbase RAG. Pattern queries search Butterbase semantically. Nebius reasons over results. Do not build a separate vector store or embedding layer.
 - **Shreyash's extraction functions write to Butterbase. Aryan's UI reads from Butterbase.
   They only meet at the database — don't cross into each other's territory.**
 
