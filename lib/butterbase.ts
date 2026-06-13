@@ -41,7 +41,8 @@ export async function recordDecision(
 
 export async function recordLearning(content: string, dealId: string): Promise<string> {
   const r = await proposeAction("record_learning", {
-    content,
+    title: `Signal learning — ${dealId}`,
+    description: content,
     tags: [`deal:${dealId}`],
   });
   return r.action_id;
@@ -81,7 +82,8 @@ export async function proposeReEngagement(
 ): Promise<{ action_id: string; verdict: object; requires_approval: boolean }> {
   return proposeAction("record_commitment", {
     title: `Re-engage champion at ${dealName}`,
-    rationale: reason,
+    description: reason,
+    status: "proposed",
     tags: [`rep:${repName}`, `deal:${dealName}`],
   });
 }
