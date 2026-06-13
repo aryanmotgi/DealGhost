@@ -10,8 +10,7 @@
  */
 
 const NEBIUS_BASE_URL = "https://api.studio.nebius.com/v1";
-const DEFAULT_MODEL =
-  process.env.AI_MODEL ?? "meta-llama/Llama-3.3-70B-Instruct";
+const DEFAULT_MODEL = "meta-llama/Meta-Llama-3.1-70B-Instruct";
 
 export interface PainPointsOut {
   painPoints: string[];
@@ -117,32 +116,55 @@ async function nebiusChatJSON<T>(opts: {
   return JSON.parse(cleaned) as T;
 }
 
-/**
- * Generic non-JSON chat completion. Used by /api/match for free-form analysis.
- * Returns raw assistant content (caller may JSON.parse).
- */
-export async function complete(system: string, user: string): Promise<string> {
-  const key = process.env.NEBIUS_API_KEY;
+function nebiusKey() {
+  return process.env.NEBIUS_API_KEY ?? process.env.AI_API_KEY ?? "";
+}
+
+// Plain text completion — used by /api/match and other routes
+export async function complete(system: string, user: string, model?: string): Promise<string> {
+  const key = nebiusKey();
   if (!key) throw new Error("NEBIUS_API_KEY missing");
   const res = await fetch(`${NEBIUS_BASE_URL}/chat/completions`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${key}`,
-    },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({
-      model: DEFAULT_MODEL,
-      temperature: 0.2,
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
+      model: model ?? DEFAULT_MODEL,
+      temperature: 0.1,
+      messages: [{ role: "system", content: system }, { role: "user", content: user }],
     }),
   });
   if (!res.ok) throw new Error(`Nebius ${res.status}: ${await res.text()}`);
   const json = await res.json();
-  const content: string = json.choices?.[0]?.message?.content ?? "";
-  return content.trim().replace(/^```json|^```|```$/gm, "").trim();
+  return json.choices?.[0]?.message?.content ?? "";
+}
+
+// Parallel sampling — asks Nebius to generate n independent completions in one request.
+// Uses vLLM's server-side parallel inference (not just client Promise.all).
+// Returns all n raw JSON strings; caller merges/picks.
+export async function completeN(
+  system: string,
+  user: string,
+  n: number,
+  model?: string
+): Promise<string[]> {
+  const key = nebiusKey();
+  if (!key) throw new Error("NEBIUS_API_KEY missing");
+  const res = await fetch(`${NEBIUS_BASE_URL}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: model ?? DEFAULT_MODEL,
+      temperature: 0.4, // slightly higher for diversity across samples
+      n,
+      response_format: { type: "json_object" },
+      messages: [{ role: "system", content: system }, { role: "user", content: user }],
+    }),
+  });
+  if (!res.ok) throw new Error(`Nebius ${res.status}: ${await res.text()}`);
+  const json = await res.json();
+  return (json.choices as Array<{ message: { content: string } }>).map(
+    (c) => c.message.content ?? "{}"
+  );
 }
 
 // ─── Skill 1 — Pain Points ────────────────────────────────────────────────
