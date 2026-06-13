@@ -1,6 +1,17 @@
 import { NextRequest } from "next/server";
+import { revalidatePath } from "next/cache";
 import { processTranscript } from "@/lib/pipeline";
 import type { Deal } from "@/types";
+
+function bustCaches() {
+  for (const p of ["/dashboard", "/graph", "/alerts", "/inbox"]) {
+    try {
+      revalidatePath(p);
+    } catch {
+      // ignore
+    }
+  }
+}
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -46,6 +57,7 @@ export async function POST(req: NextRequest) {
             status,
             (ev) => send({ kind: "progress", event: ev })
           );
+          bustCaches();
           send({ kind: "result", result });
         } catch (err) {
           send({ kind: "error", message: (err as Error).message });
@@ -64,6 +76,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const result = await processTranscript(transcript, dealName, companyName, status);
+    bustCaches();
     return new Response(JSON.stringify(result), {
       headers: { "Content-Type": "application/json" },
     });

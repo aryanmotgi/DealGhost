@@ -6,6 +6,7 @@
 
 import { butterbase } from "@/lib/butterbase";
 import { kuzuGraph } from "@/lib/kuzu";
+import { substrate } from "@/lib/substrate";
 import { allDeals, patterns as mockPatterns } from "@/lib/mockData";
 import {
   runAllSkills,
@@ -271,17 +272,48 @@ export async function processTranscript(
 
   tick("signals:built", `${baseDeal.signals.length} canonical signals built`);
 
-  // 3) Save to Butterbase (mock-safe)
+  // 3) Save to Butterbase — independent attempts so one failure doesn't sink the batch
   let butterbaseSource: "live" | "mock" = "mock";
+  let dealSaved = false;
+  let signalsOk = 0;
+  let signalsFail = 0;
+  const signalErrors: string[] = [];
+
   try {
     await butterbase.saveDeal(baseDeal, { idempotencyKey: baseDeal.id });
-    for (const s of baseDeal.signals) {
-      await butterbase.saveSignal(s, baseDeal.id, { idempotencyKey: `${baseDeal.id}:${s.id}` });
-    }
-    butterbaseSource = butterbase.mode === "live" ? "live" : "mock";
-    tick("butterbase:saved", `Deal + ${baseDeal.signals.length} signals persisted (${butterbaseSource})`);
+    dealSaved = true;
   } catch (err) {
-    tick("butterbase:failed", `Butterbase save fell back to mock: ${(err as Error).message}`);
+    tick("butterbase:deal_failed", `Deal save failed: ${(err as Error).message}`);
+  }
+
+  if (dealSaved) {
+    for (const s of baseDeal.signals) {
+      try {
+        await butterbase.saveSignal(s, baseDeal.id, {
+          idempotencyKey: `${baseDeal.id}:${s.id}`,
+        });
+        signalsOk++;
+      } catch (err) {
+        signalsFail++;
+        signalErrors.push(`${s.id}: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  if (dealSaved && signalsFail === 0) {
+    butterbaseSource = butterbase.mode === "live" ? "live" : "mock";
+    tick(
+      "butterbase:saved",
+      `Deal + ${signalsOk}/${baseDeal.signals.length} signals persisted (${butterbaseSource})`
+    );
+  } else if (dealSaved) {
+    butterbaseSource = butterbase.mode === "live" ? "live" : "mock";
+    tick(
+      "butterbase:partial",
+      `Deal saved; ${signalsOk} ok, ${signalsFail} failed (${butterbaseSource}) · errors: ${signalErrors.join(" | ")}`
+    );
+  } else {
+    tick("butterbase:failed", `Butterbase save fell back to mock`);
   }
 
   // 4) Add to Kuzu graph
@@ -311,6 +343,37 @@ export async function processTranscript(
     recommendation: recommendationFor(baseDeal, matched),
   };
   tick("risk:scored", `Risk ${assessment.riskScore}/100 · ${matched.length} patterns matched`);
+
+  // 5b) Persist risk assessment to Butterbase (best-effort)
+  try {
+    await butterbase.saveRiskAssessment(assessment, {
+      idempotencyKey: `${assessment.dealId}:${assessment.riskScore}`,
+    });
+    tick("butterbase:risk_saved", `Risk assessment persisted`);
+  } catch (err) {
+    tick("butterbase:risk_failed", `Risk persist failed: ${(err as Error).message}`);
+  }
+
+  // 5c) Substrate write-side: propose decision + draft action for high-risk deals
+  try {
+    await substrate.propose("record_decision", {
+      title: `Risk ${assessment.riskScore}/100 on ${companyName}`,
+      kind: "operational",
+      rationale: assessment.recommendation,
+    });
+    tick("substrate:decision", `Decision recorded in substrate ledger`);
+
+    if (assessment.riskScore >= 70) {
+      await substrate.propose("send_email_draft", {
+        to: "rep@dealghost.dev",
+        subject: `URGENT: ${companyName} risk ${assessment.riskScore}/100`,
+        body: assessment.recommendation,
+      });
+      tick("substrate:proposed", `Email draft proposed — awaiting approval in /inbox`);
+    }
+  } catch (err) {
+    tick("substrate:skipped", `Substrate write skipped: ${(err as Error).message}`);
+  }
 
   // 6) Graph context (may include similar lost deals)
   let graphContext = {

@@ -95,9 +95,11 @@ import { transcripts as mockTranscripts } from "@/lib/transcripts";
 import type { TranscriptRecord } from "@/lib/transcripts";
 import type {
   Deal,
+  DealStatus,
   Pattern,
   RiskAssessment,
   Signal,
+  SignalSource,
 } from "@/types";
 
 // ─── Errors ────────────────────────────────────────────────────────────────
@@ -168,7 +170,7 @@ type Listener<E extends EventName> = (p: EventPayload[E]) => void;
 
 // ─── Client ────────────────────────────────────────────────────────────────
 
-const DEFAULT_BASE_URL = "https://api.butterbase.io/v1";
+const DEFAULT_BASE_URL = "https://api.butterbase.ai/v1/app_cw5obj9od1rd";
 
 export class ButterbaseClient {
   private apiKey: string | undefined;
@@ -296,7 +298,16 @@ export class ButterbaseClient {
       });
     }
     if (!res.ok) {
-      throw new ButterbaseError("unknown", `Butterbase ${res.status}`, {
+      const bodyText = await res.text().catch(() => "<no body>");
+      // eslint-disable-next-line no-console
+      console.error(
+        `[butterbase] ${res.status} ${init.method ?? "GET"} ${url}`,
+        "\n  REQUEST BODY:",
+        typeof init.body === "string" ? init.body : "<non-string>",
+        "\n  RESPONSE BODY:",
+        bodyText
+      );
+      throw new ButterbaseError("unknown", `Butterbase ${res.status}: ${bodyText}`, {
         status: res.status,
       });
     }
@@ -306,20 +317,114 @@ export class ButterbaseClient {
     return (await res.json()) as T;
   }
 
+  // ─── Row mappers (camelCase TS → snake_case Postgres) ────────────────────
+
+  private dealToRow(d: Deal): Record<string, unknown> {
+    return {
+      id: d.id,
+      name: d.name,
+      company_name: d.companyName,
+      status: d.status,
+      created_at: d.createdAt,
+      last_contact_at: d.lastContactAt ?? null,
+      arr_at_risk: d.arrAtRisk ?? null,
+      predicted_loss_days: d.predictedLossInDays ?? null,
+      competitor: d.competitor ?? null,
+      is_saved_deal: d.isSavedDeal ?? false,
+      saved_deal_note: d.savedDealNote ?? null,
+      had_early_warning_resolved: d.hadEarlyWarningResolved ?? false,
+      pii_redacted: d.piiRedacted ?? true,
+    };
+  }
+
+  private signalToRow(s: Signal, dealId: string): Record<string, unknown> {
+    return {
+      id: s.id,
+      deal_id: dealId,
+      type: s.type,
+      description: s.description,
+      severity: s.severity,
+      minute_in_call: s.minuteInCall,
+      source: s.source ?? "ai",
+      resolved: s.resolved ?? false,
+    };
+  }
+
+  private transcriptToRow(t: TranscriptRecord): Record<string, unknown> {
+    return {
+      id: t.id,
+      company: t.company,
+      call_type: t.callType,
+      date: t.date,
+      duration_min: t.durationMin,
+      rep: t.rep,
+      contact: t.contact,
+      contact_title: t.contactTitle,
+      outcome: t.outcome,
+      body: t.body,
+      pii_redacted: true,
+    };
+  }
+
+  private patternToRow(p: Pattern): Record<string, unknown> {
+    return {
+      id: p.id,
+      name: p.name,
+      description: p.description,
+      confidence: p.confidence,
+      signal_types: p.signalTypes,
+      deals_found_in: p.dealsFoundIn,
+    };
+  }
+
+  private riskToRow(r: RiskAssessment): Record<string, unknown> {
+    return {
+      id: `risk_${r.dealId}_${Date.now()}`,
+      deal_id: r.dealId,
+      risk_score: r.riskScore,
+      matched_pattern_ids: r.matchedPatterns.map((p) => p.id),
+      top_signal_ids: r.topSignals.map((s) => s.id),
+      recommendation: r.recommendation,
+    };
+  }
+
   // ─── Mutations ───────────────────────────────────────────────────────────
+
+  /**
+   * Treats a POST that fails with VALIDATION_UNIQUE_CONSTRAINT_VIOLATION on the
+   * primary key as success — Butterbase's per-app REST has no update verb for
+   * text-PK rows, so re-running a pipeline with the same id is a no-op write
+   * rather than a hard 400.
+   */
+  private isPkConflict(err: unknown): boolean {
+    if (!(err instanceof ButterbaseError)) return false;
+    if (err.status !== 400) return false;
+    return (
+      err.message.includes("VALIDATION_UNIQUE_CONSTRAINT_VIOLATION") &&
+      err.message.includes("(id)=")
+    );
+  }
 
   async saveTranscript(
     transcript: TranscriptRecord,
     opts: SaveOpts = {}
   ): Promise<string> {
     if (this.mode === "live") {
-      const out = await this.request<{ id: string }>("/transcripts", {
-        method: "POST",
-        body: JSON.stringify(transcript),
-        idempotencyKey: opts.idempotencyKey,
-      });
-      this.emit("transcript:saved", { id: out.id, record: transcript });
-      return out.id;
+      try {
+        const out = await this.request<{ id: string }>("/transcripts", {
+          method: "POST",
+          body: JSON.stringify(this.transcriptToRow(transcript)),
+          idempotencyKey: opts.idempotencyKey,
+        });
+        this.emit("transcript:saved", { id: out.id, record: transcript });
+        return out.id;
+      } catch (err) {
+        if (this.isPkConflict(err)) {
+          this.emit("transcript:saved", { id: transcript.id, record: transcript });
+          return transcript.id;
+        }
+        throw err;
+      }
     }
     if (this.mode === "dry-run") {
       // eslint-disable-next-line no-console
@@ -332,13 +437,21 @@ export class ButterbaseClient {
 
   async saveDeal(deal: Deal, opts: SaveOpts = {}): Promise<string> {
     if (this.mode === "live") {
-      const out = await this.request<{ id: string }>("/deals", {
-        method: "POST",
-        body: JSON.stringify(deal),
-        idempotencyKey: opts.idempotencyKey,
-      });
-      this.emit("deal:saved", { id: out.id, deal });
-      return out.id;
+      try {
+        const out = await this.request<{ id: string }>("/deals", {
+          method: "POST",
+          body: JSON.stringify(this.dealToRow(deal)),
+          idempotencyKey: opts.idempotencyKey,
+        });
+        this.emit("deal:saved", { id: out.id, deal });
+        return out.id;
+      } catch (err) {
+        if (this.isPkConflict(err)) {
+          this.emit("deal:saved", { id: deal.id, deal });
+          return deal.id;
+        }
+        throw err;
+      }
     }
     if (this.mode === "dry-run") {
       // eslint-disable-next-line no-console
@@ -355,16 +468,21 @@ export class ButterbaseClient {
     opts: SaveOpts = {}
   ): Promise<string> {
     if (this.mode === "live") {
-      const out = await this.request<{ id: string }>(
-        `/deals/${encodeURIComponent(dealId)}/signals`,
-        {
+      try {
+        const out = await this.request<{ id: string }>("/signals", {
           method: "POST",
-          body: JSON.stringify(signal),
+          body: JSON.stringify(this.signalToRow(signal, dealId)),
           idempotencyKey: opts.idempotencyKey,
+        });
+        this.emit("signal:saved", { id: out.id, signal, dealId });
+        return out.id;
+      } catch (err) {
+        if (this.isPkConflict(err)) {
+          this.emit("signal:saved", { id: signal.id, signal, dealId });
+          return signal.id;
         }
-      );
-      this.emit("signal:saved", { id: out.id, signal, dealId });
-      return out.id;
+        throw err;
+      }
     }
     if (this.mode === "dry-run") {
       // eslint-disable-next-line no-console
@@ -377,13 +495,21 @@ export class ButterbaseClient {
 
   async savePattern(pattern: Pattern, opts: SaveOpts = {}): Promise<string> {
     if (this.mode === "live") {
-      const out = await this.request<{ id: string }>("/patterns", {
-        method: "POST",
-        body: JSON.stringify(pattern),
-        idempotencyKey: opts.idempotencyKey,
-      });
-      this.emit("pattern:saved", { id: out.id, pattern });
-      return out.id;
+      try {
+        const out = await this.request<{ id: string }>("/patterns", {
+          method: "POST",
+          body: JSON.stringify(this.patternToRow(pattern)),
+          idempotencyKey: opts.idempotencyKey,
+        });
+        this.emit("pattern:saved", { id: out.id, pattern });
+        return out.id;
+      } catch (err) {
+        if (this.isPkConflict(err)) {
+          this.emit("pattern:saved", { id: pattern.id, pattern });
+          return pattern.id;
+        }
+        throw err;
+      }
     }
     if (this.mode === "dry-run") {
       // eslint-disable-next-line no-console
@@ -399,9 +525,9 @@ export class ButterbaseClient {
     opts: SaveOpts = {}
   ): Promise<string> {
     if (this.mode === "live") {
-      const out = await this.request<{ id: string }>("/risk-assessments", {
+      const out = await this.request<{ id: string }>("/risk_assessments", {
         method: "POST",
-        body: JSON.stringify(assessment),
+        body: JSON.stringify(this.riskToRow(assessment)),
         idempotencyKey: opts.idempotencyKey,
       });
       this.emit("risk:saved", { id: out.id, assessment });
@@ -420,6 +546,71 @@ export class ButterbaseClient {
     );
     this.emit("risk:saved", { id, assessment });
     return id;
+  }
+
+  // ─── Row → TS mappers (snake_case Postgres → camelCase TS) ───────────────
+
+  private rowToDeal(r: Record<string, unknown>, signals: Signal[] = []): Deal {
+    return {
+      id: String(r.id),
+      name: String(r.name),
+      companyName: String(r.company_name),
+      status: (r.status as DealStatus) ?? "open",
+      createdAt: String(r.created_at),
+      signals,
+      arrAtRisk: r.arr_at_risk == null ? undefined : Number(r.arr_at_risk),
+      predictedLossInDays:
+        r.predicted_loss_days == null ? undefined : Number(r.predicted_loss_days),
+      lastContactAt: r.last_contact_at == null ? undefined : String(r.last_contact_at),
+      isSavedDeal: Boolean(r.is_saved_deal),
+      savedDealNote: r.saved_deal_note == null ? undefined : String(r.saved_deal_note),
+      hadEarlyWarningResolved: Boolean(r.had_early_warning_resolved),
+      competitor: r.competitor == null ? undefined : String(r.competitor),
+      piiRedacted: Boolean(r.pii_redacted),
+    };
+  }
+
+  private rowToSignal(r: Record<string, unknown>): Signal {
+    return {
+      id: String(r.id),
+      type: r.type as Signal["type"],
+      description: String(r.description),
+      severity: r.severity as Signal["severity"],
+      minuteInCall: Number(r.minute_in_call ?? 0),
+      source: (r.source as SignalSource) ?? "ai",
+      resolved: Boolean(r.resolved),
+    };
+  }
+
+  private rowToPattern(r: Record<string, unknown>): Pattern {
+    return {
+      id: String(r.id),
+      name: String(r.name),
+      description: String(r.description),
+      confidence: Number(r.confidence ?? 0),
+      signalTypes: (r.signal_types as Pattern["signalTypes"]) ?? [],
+      dealsFoundIn: Number(r.deals_found_in ?? 0),
+    };
+  }
+
+  private rowToRiskAssessment(
+    r: Record<string, unknown>,
+    patternIndex: Map<string, Pattern>,
+    signalIndex: Map<string, Signal>
+  ): RiskAssessment {
+    const patternIds = (r.matched_pattern_ids as string[]) ?? [];
+    const signalIds = (r.top_signal_ids as string[]) ?? [];
+    return {
+      dealId: String(r.deal_id),
+      riskScore: Number(r.risk_score ?? 0),
+      matchedPatterns: patternIds
+        .map((id) => patternIndex.get(id))
+        .filter((p): p is Pattern => Boolean(p)),
+      topSignals: signalIds
+        .map((id) => signalIndex.get(id))
+        .filter((s): s is Signal => Boolean(s)),
+      recommendation: String(r.recommendation ?? ""),
+    };
   }
 
   // ─── Reads ───────────────────────────────────────────────────────────────
@@ -461,14 +652,31 @@ export class ButterbaseClient {
 
   async getAllDeals(opts: PageOpts = {}): Promise<Deal[]> {
     if (this.mode === "live") {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ order: "created_at.desc" });
       if (opts.limit) params.set("limit", String(opts.limit));
-      if (opts.cursor) params.set("cursor", opts.cursor);
-      const qs = params.toString();
-      const out = await this.request<Page<Deal>>(
-        `/deals${qs ? `?${qs}` : ""}`
+      const dealRows = await this.request<Record<string, unknown>[]>(
+        `/deals?${params.toString()}`
       );
-      return out.items;
+      if (dealRows.length === 0) return [];
+      const ids = dealRows.map((r) => String(r.id));
+      const sigParams = new URLSearchParams({
+        deal_id: `in.(${ids.join(",")})`,
+        order: "minute_in_call.asc",
+      });
+      const signalRows = await this.request<Record<string, unknown>[]>(
+        `/signals?${sigParams.toString()}`
+      );
+      const signalsByDeal = new Map<string, Signal[]>();
+      for (const row of signalRows) {
+        const dealId = String(row.deal_id);
+        const s = this.rowToSignal(row);
+        const arr = signalsByDeal.get(dealId) ?? [];
+        arr.push(s);
+        signalsByDeal.set(dealId, arr);
+      }
+      return dealRows.map((r) =>
+        this.rowToDeal(r, signalsByDeal.get(String(r.id)) ?? [])
+      );
     }
     const list = allDeals.slice();
     return typeof opts.limit === "number" ? list.slice(0, opts.limit) : list;
@@ -476,33 +684,56 @@ export class ButterbaseClient {
 
   async getDealById(id: string): Promise<Deal | null> {
     if (this.mode === "live") {
-      try {
-        return await this.request<Deal>(`/deals/${encodeURIComponent(id)}`);
-      } catch (err) {
-        if (err instanceof ButterbaseError && err.kind === "not_found")
-          return null;
-        throw err;
-      }
+      const rows = await this.request<Record<string, unknown>[]>(
+        `/deals?id=eq.${encodeURIComponent(id)}&limit=1`
+      );
+      if (rows.length === 0) return null;
+      const signals = await this.getSignalsForDeal(id);
+      return this.rowToDeal(rows[0], signals);
     }
     return allDeals.find((d) => d.id === id) ?? null;
   }
 
   async getSignalsForDeal(dealId: string): Promise<Signal[]> {
     if (this.mode === "live") {
-      const out = await this.request<{ signals: Signal[] }>(
-        `/deals/${encodeURIComponent(dealId)}/signals`
+      const rows = await this.request<Record<string, unknown>[]>(
+        `/signals?deal_id=eq.${encodeURIComponent(dealId)}&order=minute_in_call.asc`
       );
-      return out.signals;
+      return rows.map((r) => this.rowToSignal(r));
     }
     return allDeals.find((d) => d.id === dealId)?.signals ?? [];
   }
 
   async getAllPatterns(): Promise<Pattern[]> {
     if (this.mode === "live") {
-      const out = await this.request<{ patterns: Pattern[] }>("/patterns");
-      return out.patterns;
+      const rows = await this.request<Record<string, unknown>[]>(
+        `/patterns?order=confidence.desc`
+      );
+      return rows.map((r) => this.rowToPattern(r));
     }
     return mockPatterns.slice();
+  }
+
+  async getAllRiskAssessments(): Promise<RiskAssessment[]> {
+    if (this.mode === "live") {
+      const [rows, patterns, signalRows] = await Promise.all([
+        this.request<Record<string, unknown>[]>(
+          `/risk_assessments?order=created_at.desc`
+        ),
+        this.getAllPatterns(),
+        this.request<Record<string, unknown>[]>(`/signals`),
+      ]);
+      const patternIndex = new Map(patterns.map((p) => [p.id, p]));
+      const signalIndex = new Map<string, Signal>();
+      for (const row of signalRows) {
+        const s = this.rowToSignal(row);
+        signalIndex.set(s.id, s);
+      }
+      return rows.map((r) =>
+        this.rowToRiskAssessment(r, patternIndex, signalIndex)
+      );
+    }
+    return [];
   }
 
   // ─── Convenience ─────────────────────────────────────────────────────────
@@ -510,10 +741,21 @@ export class ButterbaseClient {
   /** Returns mock transcript corpus when in mock mode. Live mode hits storage. */
   async getAllTranscripts(): Promise<TranscriptRecord[]> {
     if (this.mode === "live") {
-      const out = await this.request<{ items: TranscriptRecord[] }>(
-        "/transcripts"
+      const rows = await this.request<Record<string, unknown>[]>(
+        `/transcripts?order=date.desc`
       );
-      return out.items;
+      return rows.map((r) => ({
+        id: String(r.id),
+        company: String(r.company),
+        callType: String(r.call_type),
+        date: String(r.date),
+        durationMin: Number(r.duration_min ?? 0),
+        rep: String(r.rep),
+        contact: String(r.contact),
+        contactTitle: String(r.contact_title),
+        outcome: r.outcome as TranscriptRecord["outcome"],
+        body: String(r.body),
+      }));
     }
     return mockTranscripts.slice();
   }

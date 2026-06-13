@@ -1,6 +1,12 @@
 import Link from "next/link";
+import AutoRefresh from "@/components/AutoRefresh";
 import Footer from "@/components/Footer";
 import Nav from "@/components/Nav";
+import { fetchDeals, fetchRiskAssessments } from "@/lib/dataSource";
+import type { Deal, RiskAssessment } from "@/types";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 interface Alert {
   id: string;
@@ -14,18 +20,7 @@ interface Alert {
   outcomeNote: string;
 }
 
-const ALERTS: Alert[] = [
-  {
-    id: "alert_voltaire_live",
-    firedAt: "2026-06-12 09:14",
-    dealId: "deal_open_voltaire",
-    dealName: "Series B Sales Enablement",
-    company: "Voltaire Robotics",
-    channel: "iMessage",
-    trigger: "Champion silence 9d + pricing objection + no exec sponsor",
-    outcome: "pending",
-    outcomeNote: "Awaiting rep action · $2.4M ARR exposed",
-  },
+const STATIC_ALERTS: Alert[] = [
   {
     id: "alert_coastal_save",
     firedAt: "2026-05-02 16:08",
@@ -59,18 +54,38 @@ const ALERTS: Alert[] = [
     outcome: "lost",
     outcomeNote: "Rep did not act on alert. Deal closed-lost 9 days later.",
   },
-  {
-    id: "alert_marlowe_late",
-    firedAt: "2026-03-04 14:01",
-    dealId: "deal_lost_marlowe",
-    dealName: "Q4 Platform Standardization",
-    company: "Marlowe Industrial",
-    channel: "Email",
-    trigger: "champion_disengaged + exec_disengaged",
-    outcome: "lost",
-    outcomeNote: "Alert acknowledged but no action plan filed. Lost.",
-  },
 ];
+
+function liveRiskToAlert(
+  ra: RiskAssessment,
+  dealById: Map<string, Deal>
+): Alert | null {
+  const deal = dealById.get(ra.dealId);
+  if (!deal) return null;
+  const outcome: Alert["outcome"] =
+    deal.status === "lost"
+      ? "lost"
+      : deal.status === "won"
+        ? deal.hadEarlyWarningResolved
+          ? "saved"
+          : "resolved"
+        : "pending";
+  const trigger =
+    ra.matchedPatterns.length > 0
+      ? ra.matchedPatterns.map((p) => p.name).join(" + ")
+      : ra.topSignals.map((s) => s.type).join(" + ");
+  return {
+    id: `risk_${ra.dealId}`,
+    firedAt: new Date().toISOString().replace("T", " ").slice(0, 16),
+    dealId: ra.dealId,
+    dealName: deal.name,
+    company: deal.companyName,
+    channel: "iMessage",
+    trigger,
+    outcome,
+    outcomeNote: ra.recommendation || `Risk score ${ra.riskScore}/100`,
+  };
+}
 
 const OUTCOME_STYLE: Record<Alert["outcome"], string> = {
   saved: "border-[var(--neon-dim)]/40 bg-[rgba(52,255,138,0.08)] text-neon",
@@ -92,7 +107,19 @@ const CHANNEL_DOT: Record<Alert["channel"], string> = {
   Email: "bg-smoke-faint",
 };
 
-export default function AlertsPage() {
+export default async function AlertsPage() {
+  const [{ deals }, { assessments }] = await Promise.all([
+    fetchDeals(),
+    fetchRiskAssessments(),
+  ]);
+
+  const dealById = new Map(deals.map((d) => [d.id, d]));
+  const liveAlerts = assessments
+    .map((ra) => liveRiskToAlert(ra, dealById))
+    .filter((a): a is Alert => a !== null);
+
+  const ALERTS = [...liveAlerts, ...STATIC_ALERTS];
+
   const fired = ALERTS.length;
   const saved = ALERTS.filter((a) => a.outcome === "saved").length;
   const pending = ALERTS.filter((a) => a.outcome === "pending").length;
@@ -100,6 +127,7 @@ export default function AlertsPage() {
 
   return (
     <div className="relative min-h-screen overflow-hidden">
+      <AutoRefresh intervalMs={5000} />
       <div className="absolute inset-0 grid-bg opacity-50" />
 
       <div className="relative z-10">
@@ -118,6 +146,12 @@ export default function AlertsPage() {
               Every alert DealGhost has fired — the trigger, the channel, what the rep did
               next, and how the deal closed.
             </p>
+            {liveAlerts.length > 0 && (
+              <p className="mt-2 text-[12px] text-neon">
+                {liveAlerts.length} live alert{liveAlerts.length === 1 ? "" : "s"} from Butterbase ·{" "}
+                {STATIC_ALERTS.length} archived
+              </p>
+            )}
           </div>
 
           <section className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -148,37 +182,24 @@ export default function AlertsPage() {
                           >
                             {OUTCOME_LABEL[a.outcome]}
                           </span>
-                          <span className="rounded-md border border-soft bg-elev px-1.5 py-0.5 font-mono text-[10px] text-smoke-dim">
-                            {a.channel}
-                          </span>
                         </div>
-                        <div className="mt-0.5 text-[11px] text-smoke-faint">
-                          {a.dealName}
-                        </div>
+                        <Link
+                          href={`/deals/${a.dealId}`}
+                          className="mt-1 inline-block text-[13px] text-smoke-dim hover:text-smoke"
+                        >
+                          {a.dealName} →
+                        </Link>
                       </div>
-                      <div className="text-right font-mono text-[11px] text-smoke-faint">
-                        {a.firedAt}
+                      <div className="text-right text-[11px] text-smoke-faint">
+                        <div>{a.firedAt}</div>
+                        <div className="mt-0.5">via {a.channel}</div>
                       </div>
                     </div>
-
-                    <div className="mt-3 rounded-lg border border-soft bg-elev p-3 text-[12px]">
-                      <div className="text-[10px] uppercase tracking-[0.18em] text-smoke-faint">
-                        Trigger
-                      </div>
-                      <div className="mt-1 text-smoke">{a.trigger}</div>
-                    </div>
-
-                    <p className="mt-3 text-[13px] leading-relaxed text-smoke-dim">
-                      {a.outcomeNote}
-                    </p>
-
-                    <div className="mt-3 flex gap-2">
-                      <Link
-                        href={`/deals/${a.dealId}`}
-                        className="rounded-lg border border-soft bg-elev px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.16em] text-smoke-dim transition hover:border-[var(--neon-dim)]/50 hover:text-smoke"
-                      >
-                        Open deal
-                      </Link>
+                    <div className="mt-4 grid gap-3 text-[12px] sm:grid-cols-[140px_1fr]">
+                      <div className="text-smoke-faint">Trigger</div>
+                      <div className="font-mono text-smoke-dim">{a.trigger}</div>
+                      <div className="text-smoke-faint">Outcome</div>
+                      <div className="text-smoke-dim">{a.outcomeNote}</div>
                     </div>
                   </div>
                 </li>
@@ -202,20 +223,18 @@ function Stat({
   value: number;
   tone: "neutral" | "success" | "danger" | "muted";
 }) {
-  const accent =
-    tone === "success"
-      ? "text-neon"
-      : tone === "danger"
-        ? "text-red-400"
-        : tone === "muted"
-          ? "text-smoke-faint"
-          : "text-smoke";
+  const styles = {
+    neutral: "border-soft bg-elev text-smoke",
+    success: "border-[var(--neon-dim)]/40 bg-[rgba(52,255,138,0.05)] text-neon",
+    danger: "border-red-500/40 bg-red-500/5 text-red-300",
+    muted: "border-soft bg-elev text-smoke-faint",
+  };
   return (
-    <div className="rounded-xl border border-soft bg-card/80 p-4 backdrop-blur-sm">
-      <div className="text-[10px] uppercase tracking-[0.18em] text-smoke-faint">
+    <div className={`rounded-xl border px-4 py-3 ${styles[tone]}`}>
+      <div className="text-[10px] uppercase tracking-[0.22em] opacity-70">
         {label}
       </div>
-      <div className={`mt-1 text-3xl font-semibold ${accent}`}>{value}</div>
+      <div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div>
     </div>
   );
 }

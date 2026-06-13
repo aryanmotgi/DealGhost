@@ -6,6 +6,10 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import Footer from "@/components/Footer";
 import Nav from "@/components/Nav";
 import type { DealStatus } from "@/types";
+import { transcripts } from "@/lib/transcripts";
+
+const VOLTAIRE_BODY =
+  transcripts.find((t) => t.id === "tx_open_voltaire")?.body ?? "";
 
 const LOG_LINES = [
   "→ Transcript received · 4,217 tokens",
@@ -36,9 +40,9 @@ export default function HomeWrapper() {
 function Home() {
   const searchParams = useSearchParams();
   const live = searchParams?.get("live") === "1";
-  const [transcript, setTranscript] = useState("");
-  const [dealName, setDealName] = useState("");
-  const [companyName, setCompanyName] = useState("");
+  const [transcript, setTranscript] = useState(VOLTAIRE_BODY);
+  const [dealName, setDealName] = useState("Q3 Enterprise Expansion");
+  const [companyName, setCompanyName] = useState("Voltaire Robotics");
   const [status, setStatus] = useState<DealStatus>("open");
   const [submitted, setSubmitted] = useState(false);
   const [shownLines, setShownLines] = useState<string[]>([]);
