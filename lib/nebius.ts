@@ -1,23 +1,51 @@
 /**
  * DealGhost — Nebius extraction layer.
  *
- * 5 specialized skills, run in parallel via Promise.all.
- * If NEBIUS_API_KEY is missing OR the call fails, each skill returns
- * a deterministic mock response so the demo never crashes.
+ * 5 skills based on The Challenger Sale (Teach / Tailor / Take Control),
+ * run in parallel via Promise.all + server-side n=3 sampling for the match route.
+ * Each skill returns a deterministic mock if Nebius is unavailable.
  *
- * Endpoint: https://api.studio.nebius.com/v1/ (OpenAI-compatible)
+ * Endpoint: https://api.studio.nebius.com/v1/ (OpenAI-compatible, vLLM backend)
  * Default model: meta-llama/Meta-Llama-3.1-70B-Instruct
  */
 
 const NEBIUS_BASE_URL = "https://api.studio.nebius.com/v1";
 const DEFAULT_MODEL = "meta-llama/Meta-Llama-3.1-70B-Instruct";
 
-export interface PainPointsOut {
-  painPoints: string[];
-  severity: "low" | "medium" | "high";
-  primaryPain: string;
+// ─── Skill types (Challenger Sale framework) ──────────────────────────────
+
+// TEACH — Did the rep offer a unique perspective that reframed the problem?
+export interface ChallengerTeachOut {
+  insight_delivered: boolean;
+  reframe_quality: "strong" | "weak" | "absent";
+  prospect_reaction: "receptive" | "neutral" | "resistant";
+  investigating_mode: boolean;   // true = rep asked open-ended Qs instead of teaching
+  key_insight: string;           // the insight delivered, or dominant pain surfaced
+  minute_of_shift: number;
 }
 
+// TAILOR — Who are the stakeholders and is consensus being built?
+export interface StakeholderConsensusOut {
+  economic_buyer: { name: string; title: string; engaged: boolean };
+  champion: { name: string; strength: "strong" | "medium" | "weak" | "absent" };
+  blockers: string[];
+  mobilizers: string[];
+  support_level: "widespread" | "partial" | "isolated" | "none";
+  stakeholder_gap: string;       // most critical missing stakeholder
+}
+
+// TAKE CONTROL — Is the rep leading the deal or following?
+export interface CommercialControlOut {
+  rep_controls_timeline: boolean;
+  price_discussion: "rep_led" | "customer_led" | "not_discussed";
+  pushback_quality: "assertive" | "accommodating" | "avoided";
+  next_step_committed: boolean;
+  tension_raised: boolean;
+  capitulated_on_price: boolean;
+  control_score: number;         // 0-100
+}
+
+// OBJECTIONS — Challenger reps are comfortable pushing back on these
 export interface ObjectionItem {
   type:
     | "pricing"
@@ -31,40 +59,27 @@ export interface ObjectionItem {
   resolved: boolean;
   severity: "low" | "medium" | "high";
 }
-
 export interface ObjectionsOut {
   objections: ObjectionItem[];
+  unresolved_count: number;
 }
 
-export interface SentimentOut {
-  opening: "warm" | "neutral" | "cold";
-  closing: "warm" | "neutral" | "cold";
-  trajectory: "improving" | "flat" | "cooling" | "cold-throughout";
-  keyMoment: string;
-  minuteOfShift: number;
-}
-
-export interface ProductFitOut {
-  fitScore: number;
-  gaps: string[];
-  strengths: string[];
-  prospectUnderstanding: "high" | "medium" | "low";
-}
-
-export interface RelationshipOut {
-  championEngagement: "high" | "medium" | "low" | "absent";
-  executiveSponsor: boolean;
-  powerHolder: string;
-  championName: string;
-  redFlags: string[];
+// MOMENTUM — Is the deal accelerating or drifting?
+export interface DealMomentumOut {
+  momentum: "accelerating" | "flat" | "stalling" | "reversing";
+  urgency_established: boolean;
+  drift_signals: string[];       // concrete signs the deal is losing energy
+  predicted_days_to_close: number | null;
+  key_moment: string;
+  minute: number;
 }
 
 export interface AllSkillsResult {
-  painPoints: PainPointsOut;
+  teach: ChallengerTeachOut;
+  stakeholders: StakeholderConsensusOut;
+  control: CommercialControlOut;
   objections: ObjectionsOut;
-  sentiment: SentimentOut;
-  productFit: ProductFitOut;
-  relationship: RelationshipOut;
+  momentum: DealMomentumOut;
   durationMs: number;
   source: "live" | "mock";
 }
@@ -167,33 +182,83 @@ export async function completeN(
   );
 }
 
-// ─── Skill 1 — Pain Points ────────────────────────────────────────────────
+// ─── Skill 1 — Teach (Challenger insight delivery) ───────────────────────
 
-const MOCK_PAIN: PainPointsOut = {
-  painPoints: [
-    "Pipeline conversion is below target",
-    "Reps notice deal stalls weeks too late",
-    "No systematic post-mortem on losses",
-  ],
-  severity: "high",
-  primaryPain: "Reps notice deal stalls weeks too late",
+const MOCK_TEACH: ChallengerTeachOut = {
+  insight_delivered: true,
+  reframe_quality: "weak",
+  prospect_reaction: "neutral",
+  investigating_mode: false,
+  key_insight: "Reps notice deal stalls weeks too late — no early-warning signal layer",
+  minute_of_shift: 8,
 };
 
-export async function skill_painPoints(transcript: string): Promise<PainPointsOut> {
+export async function skill_teach(transcript: string): Promise<ChallengerTeachOut> {
   try {
-    return await nebiusChatJSON<PainPointsOut>({
+    return await nebiusChatJSON<ChallengerTeachOut>({
       system:
-        "You are a sales-coaching analyst. Extract the buyer's pain points from this transcript.",
+        "You are a Challenger Sale coach. Assess whether the rep delivered a unique reframe or insight that disrupted the buyer's status quo. Was the rep teaching or just investigating?",
       schemaHint:
-        '{ "painPoints": ["string"], "severity": "low|medium|high", "primaryPain": "string" }',
+        '{ "insight_delivered": true, "reframe_quality": "strong|weak|absent", "prospect_reaction": "receptive|neutral|resistant", "investigating_mode": false, "key_insight": "string", "minute_of_shift": 0 }',
       user: transcript,
     });
   } catch {
-    return MOCK_PAIN;
+    return MOCK_TEACH;
   }
 }
 
-// ─── Skill 2 — Objections ─────────────────────────────────────────────────
+// ─── Skill 2 — Stakeholders (Tailor / consensus map) ─────────────────────
+
+const MOCK_STAKEHOLDERS: StakeholderConsensusOut = {
+  economic_buyer: { name: "Unknown", title: "CRO", engaged: false },
+  champion: { name: "Sarah Chen", strength: "weak" },
+  blockers: ["CRO declined intro call", "Finance not looped in"],
+  mobilizers: [],
+  support_level: "isolated",
+  stakeholder_gap: "Economic buyer (CRO) has not been engaged",
+};
+
+export async function skill_stakeholders(transcript: string): Promise<StakeholderConsensusOut> {
+  try {
+    return await nebiusChatJSON<StakeholderConsensusOut>({
+      system:
+        "You are a Challenger Sale coach focused on Tailoring. Map the buying committee: who is the economic buyer, champion, blockers, and mobilizers. Assess whether consensus is being built across the org.",
+      schemaHint:
+        '{ "economic_buyer": { "name": "string", "title": "string", "engaged": false }, "champion": { "name": "string", "strength": "strong|medium|weak|absent" }, "blockers": ["string"], "mobilizers": ["string"], "support_level": "widespread|partial|isolated|none", "stakeholder_gap": "string" }',
+      user: transcript,
+    });
+  } catch {
+    return MOCK_STAKEHOLDERS;
+  }
+}
+
+// ─── Skill 3 — Commercial Control (Take Control) ─────────────────────────
+
+const MOCK_CONTROL: CommercialControlOut = {
+  rep_controls_timeline: false,
+  price_discussion: "customer_led",
+  pushback_quality: "accommodating",
+  next_step_committed: false,
+  tension_raised: false,
+  capitulated_on_price: true,
+  control_score: 22,
+};
+
+export async function skill_control(transcript: string): Promise<CommercialControlOut> {
+  try {
+    return await nebiusChatJSON<CommercialControlOut>({
+      system:
+        "You are a Challenger Sale coach focused on Taking Control. Assess whether the rep owned the sales process: did they set the timeline, raise constructive tension, handle price with confidence, and lock in a next step?",
+      schemaHint:
+        '{ "rep_controls_timeline": false, "price_discussion": "rep_led|customer_led|not_discussed", "pushback_quality": "assertive|accommodating|avoided", "next_step_committed": false, "tension_raised": false, "capitulated_on_price": false, "control_score": 0 }',
+      user: transcript,
+    });
+  } catch {
+    return MOCK_CONTROL;
+  }
+}
+
+// ─── Skill 4 — Objections ─────────────────────────────────────────────────
 
 const MOCK_OBJECTIONS: ObjectionsOut = {
   objections: [
@@ -216,94 +281,52 @@ const MOCK_OBJECTIONS: ObjectionsOut = {
       severity: "high",
     },
   ],
+  unresolved_count: 3,
 };
 
 export async function skill_objections(transcript: string): Promise<ObjectionsOut> {
   try {
-    return await nebiusChatJSON<ObjectionsOut>({
+    const raw = await nebiusChatJSON<ObjectionsOut>({
       system:
         "You are a deal-loss analyst. Extract every objection raised — pricing, timing, competitor, internal blocker, category fit, build-internal. Flag resolved vs unresolved.",
       schemaHint:
-        '{ "objections": [{ "type": "pricing|timing|competitor|internal|category_fit|build_internal|other", "description": "string", "resolved": false, "severity": "low|medium|high" }] }',
+        '{ "objections": [{ "type": "pricing|timing|competitor|internal|category_fit|build_internal|other", "description": "string", "resolved": false, "severity": "low|medium|high" }], "unresolved_count": 0 }',
       user: transcript,
     });
+    // Compute unresolved_count in case model omits it
+    raw.unresolved_count = raw.objections.filter((o) => !o.resolved).length;
+    return raw;
   } catch {
     return MOCK_OBJECTIONS;
   }
 }
 
-// ─── Skill 3 — Sentiment ──────────────────────────────────────────────────
+// ─── Skill 5 — Momentum ───────────────────────────────────────────────────
 
-const MOCK_SENTIMENT: SentimentOut = {
-  opening: "warm",
-  closing: "cold",
-  trajectory: "cooling",
-  keyMoment: "Champion mentioned Q2 numbers came in soft; energy on team has cooled.",
-  minuteOfShift: 23,
-};
-
-export async function skill_sentiment(transcript: string): Promise<SentimentOut> {
-  try {
-    return await nebiusChatJSON<SentimentOut>({
-      system:
-        "You are a sentiment analyst. Score opening tone, closing tone, the trajectory across the call, the single key moment, and the minute it shifted.",
-      schemaHint:
-        '{ "opening": "warm|neutral|cold", "closing": "warm|neutral|cold", "trajectory": "improving|flat|cooling|cold-throughout", "keyMoment": "string", "minuteOfShift": 0 }',
-      user: transcript,
-    });
-  } catch {
-    return MOCK_SENTIMENT;
-  }
-}
-
-// ─── Skill 4 — Product Fit ────────────────────────────────────────────────
-
-const MOCK_PRODUCT_FIT: ProductFitOut = {
-  fitScore: 0.62,
-  gaps: ["Champion didn't articulate the success-pricing trigger"],
-  strengths: ["Champion validated loss-pattern feature", "Demo mapped to a concrete loss"],
-  prospectUnderstanding: "medium",
-};
-
-export async function skill_productFit(transcript: string): Promise<ProductFitOut> {
-  try {
-    return await nebiusChatJSON<ProductFitOut>({
-      system:
-        "You are a product-fit analyst. Score whether the prospect understood the product and saw themselves using it. Be honest, not optimistic.",
-      schemaHint:
-        '{ "fitScore": 0.0, "gaps": ["string"], "strengths": ["string"], "prospectUnderstanding": "high|medium|low" }',
-      user: transcript,
-    });
-  } catch {
-    return MOCK_PRODUCT_FIT;
-  }
-}
-
-// ─── Skill 5 — Relationship ───────────────────────────────────────────────
-
-const MOCK_RELATIONSHIP: RelationshipOut = {
-  championEngagement: "low",
-  executiveSponsor: false,
-  powerHolder: "CRO (Series B narrative)",
-  championName: "Sarah Chen",
-  redFlags: [
-    "CRO declined intro call",
-    "Champion authority is recommendation-only",
-    "Two unanswered follow-ups",
+const MOCK_MOMENTUM: DealMomentumOut = {
+  momentum: "stalling",
+  urgency_established: false,
+  drift_signals: [
+    "Champion mentioned Q2 numbers came in soft",
+    "No next step locked in",
+    "Decision timeline pushed from Q2 to Q3",
   ],
+  predicted_days_to_close: 90,
+  key_moment: "Champion said 'we may need to revisit this in Q3' at minute 23",
+  minute: 23,
 };
 
-export async function skill_relationship(transcript: string): Promise<RelationshipOut> {
+export async function skill_momentum(transcript: string): Promise<DealMomentumOut> {
   try {
-    return await nebiusChatJSON<RelationshipOut>({
+    return await nebiusChatJSON<DealMomentumOut>({
       system:
-        "You are a relationship analyst. Identify who holds the power, whether a real executive sponsor was present, the champion's name and engagement level, and red flags.",
+        "You are a deal-velocity analyst. Assess whether the deal is accelerating or drifting. Look for urgency, drift signals (delays, vague next steps, shrinking scope), and predict days to close.",
       schemaHint:
-        '{ "championEngagement": "high|medium|low|absent", "executiveSponsor": false, "powerHolder": "string", "championName": "string", "redFlags": ["string"] }',
+        '{ "momentum": "accelerating|flat|stalling|reversing", "urgency_established": false, "drift_signals": ["string"], "predicted_days_to_close": null, "key_moment": "string", "minute": 0 }',
       user: transcript,
     });
   } catch {
-    return MOCK_RELATIONSHIP;
+    return MOCK_MOMENTUM;
   }
 }
 
@@ -311,25 +334,20 @@ export async function skill_relationship(transcript: string): Promise<Relationsh
 
 export async function runAllSkills(transcript: string): Promise<AllSkillsResult> {
   const t0 = Date.now();
-  const hasKey = Boolean(process.env.NEBIUS_API_KEY);
-  const [painPoints, objections, sentiment, productFit, relationship] = await Promise.all([
-    skill_painPoints(transcript),
+  const hasKey = Boolean(nebiusKey());
+  const [teach, stakeholders, control, objections, momentum] = await Promise.all([
+    skill_teach(transcript),
+    skill_stakeholders(transcript),
+    skill_control(transcript),
     skill_objections(transcript),
-    skill_sentiment(transcript),
-    skill_productFit(transcript),
-    skill_relationship(transcript),
+    skill_momentum(transcript),
   ]);
-  // In mock mode, add a realistic Nebius round-trip delay so the stream feels live.
-  if (!hasKey) {
-    const sim = 1200 + Math.floor(Math.random() * 800);
-    await new Promise((r) => setTimeout(r, sim));
-  }
   return {
-    painPoints,
+    teach,
+    stakeholders,
+    control,
     objections,
-    sentiment,
-    productFit,
-    relationship,
+    momentum,
     durationMs: Date.now() - t0,
     source: hasKey ? "live" : "mock",
   };
