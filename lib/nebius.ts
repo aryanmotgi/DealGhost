@@ -116,6 +116,57 @@ async function nebiusChatJSON<T>(opts: {
   return JSON.parse(cleaned) as T;
 }
 
+function nebiusKey() {
+  return process.env.NEBIUS_API_KEY ?? process.env.AI_API_KEY ?? "";
+}
+
+// Plain text completion — used by /api/match and other routes
+export async function complete(system: string, user: string, model?: string): Promise<string> {
+  const key = nebiusKey();
+  if (!key) throw new Error("NEBIUS_API_KEY missing");
+  const res = await fetch(`${NEBIUS_BASE_URL}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: model ?? DEFAULT_MODEL,
+      temperature: 0.1,
+      messages: [{ role: "system", content: system }, { role: "user", content: user }],
+    }),
+  });
+  if (!res.ok) throw new Error(`Nebius ${res.status}: ${await res.text()}`);
+  const json = await res.json();
+  return json.choices?.[0]?.message?.content ?? "";
+}
+
+// Parallel sampling — asks Nebius to generate n independent completions in one request.
+// Uses vLLM's server-side parallel inference (not just client Promise.all).
+// Returns all n raw JSON strings; caller merges/picks.
+export async function completeN(
+  system: string,
+  user: string,
+  n: number,
+  model?: string
+): Promise<string[]> {
+  const key = nebiusKey();
+  if (!key) throw new Error("NEBIUS_API_KEY missing");
+  const res = await fetch(`${NEBIUS_BASE_URL}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: model ?? DEFAULT_MODEL,
+      temperature: 0.4, // slightly higher for diversity across samples
+      n,
+      response_format: { type: "json_object" },
+      messages: [{ role: "system", content: system }, { role: "user", content: user }],
+    }),
+  });
+  if (!res.ok) throw new Error(`Nebius ${res.status}: ${await res.text()}`);
+  const json = await res.json();
+  return (json.choices as Array<{ message: { content: string } }>).map(
+    (c) => c.message.content ?? "{}"
+  );
+}
+
 // ─── Skill 1 — Pain Points ────────────────────────────────────────────────
 
 const MOCK_PAIN: PainPointsOut = {
