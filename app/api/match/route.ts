@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { complete } from "@/lib/nebius";
+import { searchDealMemory } from "@/lib/everos";
 
 const APP_ID = "app_cw5obj9od1rd";
 const COLLECTION = "deal-transcripts";
@@ -8,7 +9,7 @@ const BB_BASE = "https://api.butterbase.ai";
 
 async function ragQuery(query: string, topK = 5, filter?: object) {
   const res = await fetch(
-    `${BB_BASE}/v1/apps/${APP_ID}/rag/collections/${COLLECTION}/query`,
+    `${BB_BASE}/v1/${APP_ID}/rag/collections/${COLLECTION}/query`,
     {
       method: "POST",
       headers: {
@@ -49,10 +50,13 @@ export async function POST(req: NextRequest) {
 
   const searchQuery = query ?? `${company} deal risk signals churn patterns`;
 
-  // Retrieve semantically similar historical chunks
-  const chunks = await ragQuery(searchQuery, 8);
+  // Retrieve RAG chunks + EverOS memory in parallel
+  const [chunks, everosMemory] = await Promise.all([
+    ragQuery(searchQuery, 8),
+    searchDealMemory(searchQuery, company).catch(() => ({ episodes: [], profiles: [] })),
+  ]);
 
-  if (chunks.length === 0) {
+  if (chunks.length === 0 && everosMemory.episodes.length === 0) {
     return NextResponse.json({
       riskScore: 0,
       matchedPatterns: [],
@@ -62,12 +66,32 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  const context = chunks
+  const ragContext = chunks
     .map(
-      (c: { text: string; score: number; metadata?: { company?: string; outcome?: string } }, i: number) =>
-        `[Historical deal ${i + 1} — similarity ${(c.score * 100).toFixed(0)}%]\n${c.text.slice(0, 600)}`
+      (c: { content?: string; text?: string; score: number; metadata?: { company?: string; outcome?: string } }, i: number) =>
+        `[Historical deal ${i + 1} — similarity ${(c.score * 100).toFixed(0)}%]\n${(c.content ?? c.text ?? "").slice(0, 600)}`
     )
     .join("\n\n---\n\n");
+
+  const everosContext = [
+    everosMemory.episodes.length > 0
+      ? `[EverOS Episodic Memory — ${everosMemory.episodes.length} past interactions]\n` +
+        everosMemory.episodes
+          .map((e) => `• ${e.summary}`)
+          .join("\n")
+      : "",
+    everosMemory.profiles.length > 0
+      ? `[EverOS Company Profile]\n` +
+        everosMemory.profiles
+          .flatMap((p) => [
+            ...p.profile_data.explicit_info.map((x) => `• ${x}`),
+            ...p.profile_data.implicit_traits.map((x) => `• (trait) ${x}`),
+          ])
+          .join("\n")
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
   const currentDealContext = [
     company ? `Current deal company: ${company}` : "",
@@ -78,7 +102,14 @@ export async function POST(req: NextRequest) {
     .filter(Boolean)
     .join("\n");
 
-  const userPrompt = `${currentDealContext ? currentDealContext + "\n\n" : ""}Historical similar deals retrieved from memory:\n\n${context}\n\nBased on the historical patterns above, assess the risk and return your JSON analysis.`;
+  const userPrompt = [
+    currentDealContext,
+    ragContext ? `Historical similar deals (Butterbase RAG):\n\n${ragContext}` : "",
+    everosContext ? `Company memory (EverOS):\n\n${everosContext}` : "",
+    "Based on all the above context, assess the risk and return your JSON analysis.",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
   const raw = await complete(REASON_SYSTEM, userPrompt);
 
@@ -92,6 +123,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({
     ...analysis,
     chunksUsed: chunks.length,
+    everosEpisodes: everosMemory.episodes.length,
     query: searchQuery,
   });
 }

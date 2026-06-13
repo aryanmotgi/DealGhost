@@ -34,7 +34,7 @@ Only extract clearly present signals. Return empty array if none found.`;
 
 async function ingestToRAG(text: string, metadata: object): Promise<string> {
   const res = await fetch(
-    `${BB_BASE}/v1/apps/${APP_ID}/rag/collections/${COLLECTION}/documents`,
+    `${BB_BASE}/v1/${APP_ID}/rag/collections/${COLLECTION}/ingest`,
     {
       method: "POST",
       headers: {
@@ -46,7 +46,7 @@ async function ingestToRAG(text: string, metadata: object): Promise<string> {
   );
   const json = await res.json();
   if (!res.ok) throw new Error(`RAG ingest error: ${JSON.stringify(json)}`);
-  return json.id ?? json.document_id ?? "unknown";
+  return json.documentId ?? json.id ?? json.document_id ?? "unknown";
 }
 
 // POST /api/ingest — ingest all transcripts or a single one
@@ -150,8 +150,8 @@ export async function POST(req: NextRequest) {
 // GET /api/ingest — check collection status
 export async function GET() {
   const res = await fetch(
-    `${BB_BASE}/v1/apps/${APP_ID}/rag/collections/${COLLECTION}/documents`,
-    { headers: { Authorization: `Bearer ${BB_KEY}` } }
+    `${BB_BASE}/v1/${APP_ID}/rag/collections/${COLLECTION}/documents`,
+    { headers: { Authorization: `Bearer ${BB_KEY}` }, cache: "no-store" }
   );
   const json = await res.json();
   return NextResponse.json(json);

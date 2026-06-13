@@ -3,6 +3,7 @@ import { transcripts } from "@/lib/transcripts";
 import { runAllSkills } from "@/lib/skills";
 import { runPostExtractionPipeline } from "@/lib/pipeline";
 import { saveSaleMemory } from "@/lib/butterbase";
+import { saveDealMemory, saveAgentActions } from "@/lib/everos";
 
 const APP_BASE = "https://api.butterbase.ai/v1/app_cw5obj9od1rd";
 const BB_KEY = process.env.BUTTERBASE_API_KEY!;
@@ -135,7 +136,27 @@ export async function POST(req: NextRequest) {
     recommendation,
   });
 
-  // 8. Run substrate pipeline (re-engagement if risk > 70)
+  // 8. Fire EverOS memory saves (non-blocking — don't delay the response)
+  Promise.allSettled([
+    saveDealMemory({
+      transcriptId: tx.id,
+      transcriptBody: tx.body,
+      company: tx.company,
+      rep: tx.rep,
+      contact: tx.contact,
+      contactTitle: tx.contactTitle,
+      outcome: tx.outcome,
+      riskScore,
+      date: tx.date,
+    }),
+    saveAgentActions({
+      transcriptId: tx.id,
+      company: tx.company,
+      skillResults,
+    }),
+  ]).catch(() => {}); // fire-and-forget
+
+  // 10. Run substrate pipeline (re-engagement if risk > 70)
   const pipelineResults = await runPostExtractionPipeline({
     transcriptId: tx.id,
     company: tx.company,
