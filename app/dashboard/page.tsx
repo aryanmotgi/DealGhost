@@ -2,7 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import Footer from "@/components/Footer";
 import IMessagePreview from "@/components/iMessagePreview";
+import Nav from "@/components/Nav";
+import Toast from "@/components/Toast";
 import { allDeals, patterns } from "@/lib/mockData";
 import type { Deal, Signal, SignalType } from "@/types";
 
@@ -44,25 +47,11 @@ const STATUS_STYLE: Record<Deal["status"], string> = {
   lost: "bg-[rgba(239,68,68,0.08)] text-red-300 border-red-500/30",
 };
 
-function Logo() {
-  return (
-    <div className="flex items-center gap-2.5">
-      <svg width="22" height="22" viewBox="0 0 32 32" fill="none" aria-hidden>
-        <path
-          d="M16 2.5C9 2.5 3.5 8 3.5 15v14l3.5-2.5L10.5 29 14 26.5 17.5 29 21 26.5 24.5 29 28.5 26.5V15c0-7-5.5-12.5-12.5-12.5Z"
-          stroke="#34ff8a"
-          strokeWidth="1.4"
-          strokeLinejoin="round"
-        />
-        <circle cx="12" cy="14" r="1.6" fill="#34ff8a" />
-        <circle cx="20" cy="14" r="1.6" fill="#34ff8a" />
-      </svg>
-      <span className="text-[15px] font-semibold tracking-tight text-smoke">
-        DealGhost
-      </span>
-    </div>
-  );
-}
+const STATUS_ORDER: Record<Deal["status"], number> = {
+  open: 0,
+  won: 1,
+  lost: 2,
+};
 
 function formatARR(n: number): string {
   if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(1)}M`;
@@ -84,44 +73,22 @@ export default function Dashboard() {
   const savedCount = dealsWithScore.filter((d) => d.isSavedDeal).length;
 
   const voltaire = dealsWithScore.find((d) => d.id === "deal_open_voltaire");
-  const rest = dealsWithScore
-    .filter((d) => d.id !== "deal_open_voltaire")
-    .sort((a, b) => b.score - a.score);
-  const sortedDeals = voltaire ? [voltaire, ...rest] : rest;
+
+  const sortedDeals = [...dealsWithScore].sort((a, b) => {
+    const so = STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
+    if (so !== 0) return so;
+    if (a.status === "open") return b.score - a.score;
+    return a.companyName.localeCompare(b.companyName);
+  });
+
+  const [alertSent, setAlertSent] = useState(false);
 
   return (
     <div className="relative min-h-screen overflow-hidden">
       <div className="absolute inset-0 grid-bg opacity-50" />
 
       <div className="relative z-10">
-        <header className="border-b border-soft/60 backdrop-blur-sm">
-          <div className="mx-auto flex max-w-[1400px] items-center justify-between px-6 py-4 lg:px-10">
-            <Logo />
-            <nav className="hidden items-center gap-7 text-[12px] font-medium text-smoke-dim sm:flex">
-              <Link className="transition hover:text-smoke" href="/">
-                Transcripts
-              </Link>
-              <Link className="text-smoke" href="/dashboard">
-                Patterns
-              </Link>
-              <Link className="transition hover:text-smoke" href="/graph">
-                Graph
-              </Link>
-              <a className="transition hover:text-smoke" href="#">
-                Alerts
-              </a>
-            </nav>
-            <div className="flex items-center gap-4">
-              <span className="hidden items-center gap-2 rounded-full border border-soft px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.18em] text-smoke-dim sm:flex">
-                <span className="h-1.5 w-1.5 rounded-full bg-neon pulse-neon" />
-                Engine online
-              </span>
-              <div className="flex h-8 w-8 items-center justify-center rounded-full border border-soft bg-elev text-[11px] font-semibold text-smoke">
-                A
-              </div>
-            </div>
-          </div>
-        </header>
+        <Nav />
 
         <main className="mx-auto max-w-[1400px] space-y-8 px-6 py-10 lg:px-10">
           <div>
@@ -134,7 +101,13 @@ export default function Dashboard() {
             </h1>
           </div>
 
-          {voltaire && <VoltaireSpotlight deal={voltaire} score={voltaire.score} />}
+          {voltaire && (
+            <VoltaireSpotlight
+              deal={voltaire}
+              score={voltaire.score}
+              onSendAlert={() => setAlertSent(true)}
+            />
+          )}
 
           <section className="grid grid-cols-1 gap-5 sm:grid-cols-3">
             <MetricCard
@@ -227,7 +200,7 @@ export default function Dashboard() {
                   Pipeline
                 </h2>
                 <p className="mt-1 text-[13px] text-smoke-dim">
-                  Sorted by risk. At-risk open deals surfaced first.
+                  Open deals first, then won, then lost. Only live risk shown.
                 </p>
               </div>
               <span className="rounded-md border border-soft bg-elev px-2 py-1 font-mono text-[10px] text-smoke-faint">
@@ -242,12 +215,14 @@ export default function Dashboard() {
                     <th className="px-6 py-3 font-medium">Company</th>
                     <th className="px-6 py-3 font-medium">Status</th>
                     <th className="px-6 py-3 font-medium">Signals</th>
-                    <th className="px-6 py-3 font-medium">Risk</th>
+                    <th className="px-6 py-3 font-medium">Risk / Outcome</th>
                     <th className="px-6 py-3 font-medium text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {sortedDeals.map((d) => {
+                    const isVoltaire = d.id === "deal_open_voltaire";
+                    const showRiskBar = d.status === "open";
                     const color = riskColor(d.score);
                     const atRisk = d.status === "open" && d.score > 70;
                     return (
@@ -313,25 +288,39 @@ export default function Dashboard() {
                           {d.signals.length}
                         </td>
                         <td className="px-6 py-4">
-                          <div className="flex items-center gap-3">
-                            <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[#101213]">
-                              <div
-                                className={`h-full ${color.bar}`}
-                                style={{ width: `${d.score}%` }}
-                              />
+                          {showRiskBar && isVoltaire ? (
+                            <div className="flex items-center gap-3">
+                              <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[#101213]">
+                                <div
+                                  className={`h-full ${color.bar}`}
+                                  style={{ width: `${d.score}%` }}
+                                />
+                              </div>
+                              <span className={`font-mono text-xs ${color.text}`}>
+                                {d.score}
+                              </span>
                             </div>
-                            <span className={`font-mono text-xs ${color.text}`}>
-                              {d.score}
+                          ) : d.status === "lost" ? (
+                            <span className="inline-flex rounded-md border border-soft bg-[#0a0c0d] px-2 py-1 text-[10px] font-medium uppercase tracking-[0.16em] text-smoke-faint">
+                              Closed · Lost
                             </span>
-                          </div>
+                          ) : d.status === "won" ? (
+                            <span className="inline-flex rounded-md border border-[var(--neon-dim)]/40 bg-[rgba(52,255,138,0.06)] px-2 py-1 text-[10px] font-medium uppercase tracking-[0.16em] text-neon">
+                              Closed · Won
+                            </span>
+                          ) : (
+                            <span className="font-mono text-xs text-smoke-faint">
+                              —
+                            </span>
+                          )}
                         </td>
                         <td className="px-6 py-4 text-right">
-                          <button
-                            type="button"
-                            className="rounded-lg border border-soft bg-elev px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.16em] text-smoke-dim transition hover:border-[var(--neon-dim)]/50 hover:text-smoke"
+                          <Link
+                            href={`/deals/${d.id}`}
+                            className="inline-block rounded-lg border border-soft bg-elev px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.16em] text-smoke-dim transition hover:border-[var(--neon-dim)]/50 hover:text-smoke"
                           >
                             View Signals
-                          </button>
+                          </Link>
                         </td>
                       </tr>
                     );
@@ -342,13 +331,16 @@ export default function Dashboard() {
           </section>
         </main>
 
-        <footer className="mx-auto max-w-[1400px] px-6 pb-8 pt-2 lg:px-10">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-soft pt-5 text-[11px] uppercase tracking-[0.18em] text-smoke-faint">
-            <span>nebius · butterbase · photon spectrum</span>
-            <span>© 2026 dealghost</span>
-          </div>
-        </footer>
+        <Footer />
       </div>
+
+      <Toast
+        open={alertSent}
+        title="iMessage Alert Sent"
+        message="Alert sent to Marcus Chen via iMessage — champion re-engagement recommended."
+        variant="success"
+        onClose={() => setAlertSent(false)}
+      />
     </div>
   );
 }
@@ -369,9 +361,11 @@ function useCountdown(initialDays: number) {
 function VoltaireSpotlight({
   deal,
   score,
+  onSendAlert,
 }: {
   deal: Deal;
   score: number;
+  onSendAlert: () => void;
 }) {
   const arr = deal.arrAtRisk ?? 0;
   const days = deal.predictedLossInDays ?? 0;
@@ -380,6 +374,7 @@ function VoltaireSpotlight({
     ? parseInt(silenceSig.description.match(/\d+/)?.[0] ?? "9")
     : 9;
   const { d, h, m, s } = useCountdown(days);
+
   return (
     <section className="relative overflow-hidden rounded-2xl border border-red-500/30 bg-gradient-to-br from-[rgba(239,68,68,0.08)] via-[rgba(20,12,12,0.6)] to-[rgba(0,0,0,0.6)] p-7 shadow-[0_0_0_1px_rgba(239,68,68,0.18),0_40px_80px_-30px_rgba(239,68,68,0.25)] backdrop-blur-sm">
       <div className="absolute -right-12 -top-12 h-48 w-48 rounded-full bg-red-500/10 blur-3xl" />
@@ -474,12 +469,24 @@ function VoltaireSpotlight({
       </div>
 
       <div className="relative mt-6 flex flex-wrap gap-3">
-        <button className="rounded-lg border border-red-500/50 bg-red-500/10 px-4 py-2 text-[12px] font-semibold uppercase tracking-[0.16em] text-red-200 transition hover:bg-red-500/15">
+        <button
+          onClick={onSendAlert}
+          className="rounded-lg border border-red-500/50 bg-red-500/10 px-4 py-2 text-[12px] font-semibold uppercase tracking-[0.16em] text-red-200 transition hover:bg-red-500/15"
+        >
           Send iMessage Alert
         </button>
-        <button className="rounded-lg border border-soft bg-elev px-4 py-2 text-[12px] font-semibold uppercase tracking-[0.16em] text-smoke transition hover:border-[var(--neon-dim)]/50">
+        <Link
+          href="/playbook"
+          className="rounded-lg border border-soft bg-elev px-4 py-2 text-[12px] font-semibold uppercase tracking-[0.16em] text-smoke transition hover:border-[var(--neon-dim)]/50"
+        >
           Open Playbook
-        </button>
+        </Link>
+        <Link
+          href={`/deals/${deal.id}`}
+          className="rounded-lg border border-soft bg-elev px-4 py-2 text-[12px] font-semibold uppercase tracking-[0.16em] text-smoke-dim transition hover:border-[var(--neon-dim)]/50 hover:text-smoke"
+        >
+          View Full Breakdown
+        </Link>
       </div>
     </section>
   );
